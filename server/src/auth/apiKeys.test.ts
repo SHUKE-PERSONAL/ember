@@ -1,10 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import bcrypt from 'bcryptjs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { prisma } from '../db.js';
 import { createApp } from '../index.js';
 import { verifyPassword } from './password.js';
+import { hashVerificationToken } from './verification.js';
 
 const app = createApp();
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 async function registerAndVerify(agent: ReturnType<typeof request.agent>, handle: string) {
   const registration = await agent.post('/api/auth/register').send({
@@ -90,6 +96,51 @@ describe('API key management', () => {
       .set('Authorization', `Bearer ${created.body.key}`)
       .send({ text: 'expired', source: 'test', externalId: 'expired' });
     expect(expired.status).toBe(401);
+  });
+
+  it('uses the indexed lookup without bcrypt for upgraded and unknown keys', async () => {
+    const agent = request.agent(app);
+    await registerAndVerify(agent, 'api-key-indexed');
+    const created = await agent.post('/api/apikeys').send({ name: 'indexed key' });
+    expect(created.status).toBe(201);
+
+    const stored = await prisma.apiKey.findUnique({ where: { id: created.body.id } });
+    expect(stored?.keyLookup).toBe(hashVerificationToken(created.body.key));
+
+    const compare = vi.spyOn(bcrypt, 'compare');
+    const valid = await request(app)
+      .post('/api/posts')
+      .set('Authorization', `Bearer ${created.body.key}`)
+      .send({ text: 'indexed', source: 'test', externalId: 'indexed' });
+    expect(valid.status).toBe(201);
+
+    const unknown = await request(app)
+      .post('/api/posts')
+      .set('Authorization', 'Bearer not-a-real-key');
+    expect(unknown.status).toBe(401);
+    expect(compare).not.toHaveBeenCalled();
+  });
+
+  it('authenticates a legacy key and upgrades its lookup on first use', async () => {
+    const agent = request.agent(app);
+    await registerAndVerify(agent, 'api-key-legacy');
+    const created = await agent.post('/api/apikeys').send({ name: 'legacy key' });
+    expect(created.status).toBe(201);
+    await prisma.apiKey.update({
+      where: { id: created.body.id },
+      data: { keyLookup: null },
+    });
+
+    const compare = vi.spyOn(bcrypt, 'compare');
+    const response = await request(app)
+      .post('/api/posts')
+      .set('Authorization', `Bearer ${created.body.key}`)
+      .send({ text: 'legacy', source: 'test', externalId: 'legacy' });
+    expect(response.status).toBe(201);
+    expect(compare).toHaveBeenCalledTimes(1);
+
+    const upgraded = await prisma.apiKey.findUnique({ where: { id: created.body.id } });
+    expect(upgraded?.keyLookup).toBe(hashVerificationToken(created.body.key));
   });
 
   it('accepts optional scopes but rejects non-string values', async () => {

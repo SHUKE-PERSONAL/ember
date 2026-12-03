@@ -1,6 +1,7 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { prisma } from '../db.js';
 import { verifyPassword } from './password.js';
+import { hashVerificationToken } from './verification.js';
 
 export interface ApiKeyContext {
   id: string;
@@ -29,6 +30,15 @@ function bearerToken(req: Request) {
   return parts[1];
 }
 
+const apiKeyAuthSelect = {
+  id: true,
+  userId: true,
+  keyHash: true,
+  keyLookup: true,
+  name: true,
+  scopes: true,
+} as const;
+
 export const requireApiKey: RequestHandler = (req, res, next: NextFunction) => {
   const token = bearerToken(req);
   if (!token) {
@@ -36,19 +46,35 @@ export const requireApiKey: RequestHandler = (req, res, next: NextFunction) => {
     return;
   }
 
+  const keyLookup = hashVerificationToken(token);
   void prisma.apiKey
-    .findMany({
+    .findFirst({
       where: {
+        keyLookup,
         OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
       },
-      select: { id: true, userId: true, keyHash: true, name: true, scopes: true },
+      select: apiKeyAuthSelect,
     })
-    .then(async (keys) => {
-      let matchedKey: (typeof keys)[number] | undefined;
-      for (const key of keys) {
-        if (await verifyPassword(token, key.keyHash)) {
-          matchedKey = key;
-          break;
+    .then(async (indexedKey) => {
+      let matchedKey = indexedKey;
+      if (!matchedKey) {
+        const legacyKeys = await prisma.apiKey.findMany({
+          where: {
+            keyLookup: null,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+          },
+          select: apiKeyAuthSelect,
+        });
+
+        for (const key of legacyKeys) {
+          if (await verifyPassword(token, key.keyHash)) {
+            matchedKey = key;
+            await prisma.apiKey.update({
+              where: { id: key.id },
+              data: { keyLookup },
+            });
+            break;
+          }
         }
       }
 

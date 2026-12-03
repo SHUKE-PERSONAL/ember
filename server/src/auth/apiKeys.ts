@@ -4,6 +4,7 @@ import { prisma } from '../db.js';
 import { asyncHandler } from '../util/asyncHandler.js';
 import { hashPassword } from './password.js';
 import { requireAuth } from './requireAuth.js';
+import { hashVerificationToken } from './verification.js';
 
 export const apiKeysRouter = Router();
 apiKeysRouter.use('/apikeys', requireAuth);
@@ -45,6 +46,7 @@ apiKeysRouter.post('/apikeys', asyncHandler(async (req: Request, res: Response) 
     data: {
       userId: req.session.userId!,
       keyHash: await hashPassword(key),
+      keyLookup: hashVerificationToken(key),
       name: name.trim(),
       scopes: scopes.trim(),
       expiresAt,
