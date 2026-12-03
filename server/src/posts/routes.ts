@@ -1,22 +1,14 @@
 import { Prisma } from '@prisma/client';
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { prisma } from '../db.js';
 import { asyncHandler } from '../util/asyncHandler.js';
-import { requireApiKey } from '../auth/apiKey.js';
+import { requireApiKeyWhenPresented } from '../auth/apiKey.js';
 import { requireAuth } from '../auth/requireAuth.js';
 import { publicAuthor } from '../auth/publicUser.js';
 import { graphemeCount, MAX_GRAPHEMES } from '../util/grapheme.js';
 import { normalizeTopicTag, postHasTopic } from './tokens.js';
 
 export const postsRouter = Router();
-
-function requireApiKeyWhenPresented(req: Request, res: Response, next: NextFunction) {
-  if (!req.get('authorization')) {
-    next('route');
-    return;
-  }
-  requireApiKey(req, res, next);
-}
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
