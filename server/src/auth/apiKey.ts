@@ -72,3 +72,11 @@ export const requireApiKey: RequestHandler = (req, res, next: NextFunction) => {
     })
     .catch(next);
 };
+
+export function requireApiKeyWhenPresented(req: Request, res: Response, next: NextFunction) {
+  if (!req.get('authorization')) {
+    next('route');
+    return;
+  }
+  requireApiKey(req, res, next);
+}

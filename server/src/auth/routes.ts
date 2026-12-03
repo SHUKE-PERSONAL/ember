@@ -4,6 +4,7 @@ import { prisma } from '../db.js';
 import { hashPassword, verifyPassword } from './password.js';
 import { asyncHandler } from '../util/asyncHandler.js';
 import { publicUser } from './publicUser.js';
+import { requireApiKeyWhenPresented } from './apiKey.js';
 import { requireAuth } from './requireAuth.js';
 import {
   ACTIVATION_TOKEN_TTL_MS,
@@ -341,6 +342,19 @@ authRouter.post('/auth/logout', (req: Request, res: Response) => {
     res.status(204).end();
   });
 });
+
+authRouter.get('/me', requireApiKeyWhenPresented, asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.apiKeyUserId;
+  if (!userId) {
+    return res.status(401).json({ error: 'invalid API key' });
+  }
+
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: publicUser });
+  if (!user) {
+    return res.status(401).json({ error: 'invalid API key' });
+  }
+  return res.json(user);
+}));
 
 authRouter.get('/me', asyncHandler(async (req: Request, res: Response) => {
   const userId = req.session.userId;

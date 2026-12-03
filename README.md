@@ -167,7 +167,7 @@ done
 - `POST /api/auth/confirm-email-change` → consume a 24-hour confirmation token with `{ "token": "..." }`; atomically updates the email, marks it verified, and returns the safe self-facing user
 - `POST /api/auth/activate` → activate an account with `{ "token": "..." }`
 - `POST /api/auth/resend-activation` → resend the authenticated user's activation email; successful delivery responses include `emailDelivery: "sent"` or `"logged"` (`"not-needed"` when already verified)
-- `GET /api/me` → the authenticated user's account, including `emailVerifiedAt`
+- `GET /api/me` → the authenticated user's account, including `emailVerifiedAt`; accepts the session cookie or `Authorization: Bearer <key>`
 - `POST /api/apikeys` → create an API key for the authenticated user; send `{ "name": "HappyNotes sync", "expiresAt": "2026-12-31" }` and copy the plaintext `key` from the one-time response. API keys have no scopes and act as their owner's account.
 - `GET /api/apikeys` / `DELETE /api/apikeys/:id` → list safe metadata (`id`, `name`, expiry, last-used, and creation times) or revoke one; list responses never contain the plaintext key or its hash
 - `GET /api/users/:handle` → public profile, follower/following counts, and viewer follow state

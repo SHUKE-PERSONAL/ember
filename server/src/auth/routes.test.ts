@@ -76,6 +76,66 @@ async function requestEmailChangeAndGetToken(
   }
 }
 
+describe('GET /api/me', () => {
+  it('keeps session authentication and accepts a valid Bearer API key', async () => {
+    const agent = request.agent(app);
+    const registration = await agent.post('/api/auth/register').send({
+      handle: 'me-bearer-user',
+      email: 'me-bearer-user@example.com',
+      password: 'correct-horse',
+    });
+    expect(registration.status).toBe(201);
+
+    const sessionResponse = await agent.get('/api/me');
+    expect(sessionResponse.status).toBe(200);
+    expect(sessionResponse.body).toMatchObject({ id: registration.body.id, handle: 'me-bearer-user' });
+
+    const created = await agent.post('/api/apikeys').send({ name: 'me verification' });
+    expect(created.status).toBe(201);
+
+    const bearerResponse = await request(app)
+      .get('/api/me')
+      .set('Authorization', `Bearer ${created.body.key}`);
+    expect(bearerResponse.status).toBe(200);
+    expect(bearerResponse.body).toMatchObject({
+      id: registration.body.id,
+      handle: 'me-bearer-user',
+      email: 'me-bearer-user@example.com',
+    });
+    expect(bearerResponse.body.password).toBeUndefined();
+    expect(bearerResponse.body.passwordHash).toBeUndefined();
+  });
+
+  it('rejects invalid and expired Bearer API keys', async () => {
+    const agent = request.agent(app);
+    const registration = await agent.post('/api/auth/register').send({
+      handle: 'me-expiry-user',
+      email: 'me-expiry-user@example.com',
+      password: 'correct-horse',
+    });
+    expect(registration.status).toBe(201);
+
+    const created = await agent.post('/api/apikeys').send({ name: 'expiring me key' });
+    expect(created.status).toBe(201);
+
+    const invalid = await request(app)
+      .get('/api/me')
+      .set('Authorization', 'Bearer not-a-real-key');
+    expect(invalid.status).toBe(401);
+    expect(invalid.body).toEqual({ error: 'invalid API key' });
+
+    await prisma.apiKey.update({
+      where: { id: created.body.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    const expired = await request(app)
+      .get('/api/me')
+      .set('Authorization', `Bearer ${created.body.key}`);
+    expect(expired.status).toBe(401);
+    expect(expired.body).toEqual({ error: 'invalid API key' });
+  });
+});
+
 describe('POST /api/auth/login', () => {
   it('authenticates with either the registered email or handle', async () => {
     const registration = await request(app).post('/api/auth/register').send({
