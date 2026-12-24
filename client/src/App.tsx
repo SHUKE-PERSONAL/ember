@@ -58,7 +58,9 @@ function AuthenticatedApp() {
         return <AuthPromptRedirect onRedirect={browse} message="Loading…" />;
       }}
     >
-      {(user, logout) => <AppShell user={user} logout={logout} />}
+      {(user, logout, onUserChange) => (
+        <AppShell user={user} logout={logout} onUserChange={onUserChange} />
+      )}
     </AuthGate>
   );
 }
@@ -76,7 +78,15 @@ function AuthPromptRedirect({
   return <p className="muted">{message}</p>;
 }
 
-function AppShell({ user, logout }: { user: User | null; logout: () => void }) {
+function AppShell({
+  user,
+  logout,
+  onUserChange,
+}: {
+  user: User | null;
+  logout: () => void;
+  onUserChange: (user: User) => void;
+}) {
   const timeline = useRef<TimelineHandle>(null);
   const { showAuth } = useAuth();
   const profileHandle = getProfileHandle(window.location.pathname);
@@ -94,7 +104,9 @@ function AppShell({ user, logout }: { user: User | null; logout: () => void }) {
     return <Settings user={user} logout={logout} />;
   }
   if (profileHandle) return <Profile handle={profileHandle} user={user} logout={logout} />;
-  if (postId) return <PostDetail id={postId} user={user} logout={logout} />;
+  if (postId) {
+    return <PostDetail id={postId} user={user} logout={logout} onUserChange={onUserChange} />;
+  }
   if (topicTag) return <Topic tag={topicTag} user={user} logout={logout} />;
   if (searchQuery !== null) return <Search query={searchQuery} user={user} logout={logout} />;
   if (messageHandle !== undefined) {
@@ -125,10 +137,28 @@ function AppShell({ user, logout }: { user: User | null; logout: () => void }) {
           )}
         </div>
       </header>
-      {user && <Compose user={user} onPosted={(post) => timeline.current?.prepend(post)} />}
+      {user && (
+        <Compose
+          user={user}
+          onPosted={(post) => timeline.current?.prepend(post)}
+          onUserChange={onUserChange}
+        />
+      )}
       <Timeline ref={timeline} />
     </main>
   );
+}
+
+// Activates the account. Links are single-use, so opening one again fails even
+// though the email is verified; a verified signed-in user counts as success.
+async function activate(token: string): Promise<User> {
+  try {
+    return await api.activate(token);
+  } catch (err) {
+    const current = await api.me().catch(() => null);
+    if (current?.emailVerifiedAt) return current;
+    throw err;
+  }
 }
 
 function ConfirmationPage({
@@ -145,7 +175,7 @@ function ConfirmationPage({
   useEffect(() => {
     let mounted = true;
     const confirmation = kind === 'activation'
-      ? api.activate(token)
+      ? activate(token)
       : api.confirmEmailChange(token);
     confirmation
       .then((confirmedUser) => api.me().catch(() => confirmedUser))
@@ -182,22 +212,25 @@ function ConfirmationPage({
               ? 'Your Ember account is ready.'
               : 'Your Ember account now uses the new email address.'}
           </p>
-          <button
-            type="button"
-            onClick={() => {
-              window.history.replaceState({}, '', '/');
-              setContinueToApp(true);
-            }}
-          >
-            Continue to Ember
-          </button>
         </>
       )}
       {status === 'error' && (
         <>
           <h2>{kind === 'activation' ? 'Activation failed' : 'Email change failed'}</h2>
           <p className="error">{error}</p>
+          {kind === 'activation' && <p>You can request a new link after logging in.</p>}
         </>
+      )}
+      {status !== 'loading' && (
+        <button
+          type="button"
+          onClick={() => {
+            window.history.replaceState({}, '', '/');
+            setContinueToApp(true);
+          }}
+        >
+          Continue to Ember
+        </button>
       )}
     </main>
   );

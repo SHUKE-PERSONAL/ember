@@ -95,21 +95,103 @@ describe('activation route', () => {
     expect(container.textContent).toContain('Continue to Ember');
   });
 
-  it('shows activation failure from the API', async () => {
-    window.history.replaceState({}, '', '/activate?token=expired-token');
+  const clickButton = (container: HTMLElement, text: string) => act(async () => {
+    [...container.querySelectorAll('button')].find((el) => el.textContent === text)!.click();
+  });
+
+  it('shows success for a used activation link when the signed-in user is verified', async () => {
+    window.history.replaceState({}, '', '/activate?token=used-token');
     vi.spyOn(api, 'activate').mockRejectedValue(
       new ApiError(400, 'invalid or expired activation token'),
     );
+    vi.spyOn(api, 'me').mockResolvedValue(user);
     const container = document.createElement('div');
 
     await act(async () => {
       root = createRoot(container);
       root.render(<App />);
-      await Promise.resolve();
     });
 
-    expect(container.textContent).toContain('Activation failed');
-    expect(container.textContent).toContain('invalid or expired activation token');
+    expect(container.querySelector('h2')?.textContent).toBe('Email verified');
+    expect(container.querySelector('.error')).toBeNull();
+    expect(container.querySelector('button')?.textContent).toBe('Continue to Ember');
+  });
+
+  it.each([
+    ['is unverified', () => Promise.resolve({ ...user, emailVerifiedAt: null }), 'main.app'],
+    ['is signed out', () => Promise.reject(new ApiError(401, 'not authenticated')), 'main.bbs-landing'],
+  ])('shows activation failure and a way into the app when the user %s', async (_case, me, landing) => {
+    window.history.replaceState({}, '', '/activate?token=expired-token');
+    vi.spyOn(api, 'activate').mockRejectedValue(
+      new ApiError(400, 'invalid or expired activation token'),
+    );
+    vi.spyOn(api, 'me').mockImplementation(me);
+    vi.spyOn(api, 'timeline').mockResolvedValue({ posts: [], nextCursor: null });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: async () => Uint8Array.of(0x48).buffer,
+    }));
+    const container = document.createElement('div');
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<App />);
+    });
+
+    expect(container.querySelector('h2')?.textContent).toBe('Activation failed');
+    expect(container.querySelector('.error')?.textContent).toBe('invalid or expired activation token');
+    expect(container.textContent).toContain('You can request a new link after logging in.');
+
+    await clickButton(container, 'Continue to Ember');
+    expect(window.location.pathname + window.location.search).toBe('/');
+    expect(container.querySelector(landing)).not.toBeNull();
+  });
+
+  it('shows email-change failure to a verified user with a way into the app', async () => {
+    window.history.replaceState({}, '', '/confirm-email-change?token=used-token');
+    vi.spyOn(api, 'confirmEmailChange').mockRejectedValue(
+      new ApiError(400, 'invalid or expired email change token'),
+    );
+    vi.spyOn(api, 'me').mockResolvedValue(user);
+    vi.spyOn(api, 'timeline').mockResolvedValue({ posts: [], nextCursor: null });
+    const container = document.createElement('div');
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<App />);
+    });
+
+    expect(container.querySelector('h2')?.textContent).toBe('Email change failed');
+    expect(container.querySelector('.error')?.textContent).toBe('invalid or expired email change token');
+    expect(container.textContent).not.toContain('request a new link');
+
+    await clickButton(container, 'Continue to Ember');
+    expect(window.location.pathname + window.location.search).toBe('/');
+    expect(container.querySelector('main.app')).not.toBeNull();
+  });
+
+  it.each([
+    ['post', '/', 'compose'],
+    ['reply', '/posts/public-post', 'reply-compose'],
+  ])('shows the %s form once a resend finds the email already verified', async (_form, path, name) => {
+    window.history.replaceState({}, '', path);
+    const me = vi.spyOn(api, 'me').mockResolvedValue({ ...user, emailVerifiedAt: null });
+    vi.spyOn(api, 'timeline').mockResolvedValue({ posts: [], nextCursor: null });
+    vi.spyOn(api, 'postDetail').mockResolvedValue({ post: publicPost, replies: [] });
+    vi.spyOn(api, 'resendActivation').mockResolvedValue({ ...user, emailDelivery: 'not-needed' });
+    const container = document.createElement('div');
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<App />);
+    });
+    expect(container.querySelector(`section.${name}.compose-notice`)).not.toBeNull();
+    expect(container.querySelector(`form.${name}`)).toBeNull();
+
+    await clickButton(container, 'Resend activation email');
+    expect(container.querySelector(`form.${name}`)).not.toBeNull();
+    expect(container.querySelector('.compose-notice')).toBeNull();
+    expect(me).toHaveBeenCalledOnce();
   });
 
   it('opens the app signed in after a password reset and drops the token from the URL', async () => {
