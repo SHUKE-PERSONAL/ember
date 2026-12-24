@@ -433,6 +433,143 @@ describe('post interactions', () => {
   });
 });
 
+describe('actions on a repost', () => {
+  // B (reposter) reposts A's post P as wrapper W; C is a third user.
+  async function setUpRepost() {
+    const author = request.agent(app);
+    const reposter = request.agent(app);
+    const third = request.agent(app);
+    for (const [agent, handle] of [
+      [author, 'pointer-author'],
+      [reposter, 'pointer-reposter'],
+      [third, 'pointer-third'],
+    ] as const) {
+      await registerAndVerify(agent, {
+        handle,
+        email: `${handle}@example.com`,
+        password: 'correct-horse',
+      });
+    }
+    await third.post('/api/users/pointer-author/follow');
+    await third.post('/api/users/pointer-reposter/follow');
+
+    const original = await author.post('/api/posts').send({ text: 'the original' });
+    expect(original.status).toBe(201);
+    const repost = await reposter.post(`/api/posts/${original.body.id}/repost`);
+    expect(repost.status).toBe(201);
+    return {
+      author,
+      reposter,
+      third,
+      originalId: original.body.id as string,
+      repostId: repost.body.post.id as string,
+    };
+  }
+
+  async function listed(agent: ReturnType<typeof request.agent>, path: string, id: string) {
+    const res = await agent.get(path);
+    expect(res.status).toBe(200);
+    const post = res.body.posts.find((row: { id: string }) => row.id === id);
+    expect(post).toBeDefined();
+    return post;
+  }
+
+  it('shows the viewer repost state of the original without changing the response shape', async () => {
+    const { reposter, third, originalId, repostId } = await setUpRepost();
+
+    for (const path of ['/api/timeline', '/api/users/pointer-reposter/posts']) {
+      const own = await listed(reposter, path, repostId);
+      expect(own).toMatchObject({
+        reposted: true,
+        repostOfId: originalId,
+        author: { handle: 'pointer-reposter' },
+      });
+      expect(Object.keys(own).sort()).toEqual([
+        'author', 'createdAt', 'externalId', 'id', 'likeCount', 'liked',
+        'replyToId', 'repostOf', 'repostOfId', 'reposted', 'source', 'text',
+      ]);
+      expect(Object.keys(own.repostOf).sort()).toEqual([
+        'author', 'createdAt', 'externalId', 'id', 'replyToId', 'repostOfId', 'source', 'text',
+      ]);
+
+      expect(await listed(third, path, repostId)).toMatchObject({ reposted: false });
+    }
+  });
+
+  it('likes and unlikes the original through either id', async () => {
+    const { third, originalId, repostId } = await setUpRepost();
+
+    const expectBoth = async (state: { liked: boolean; likeCount: number }) => {
+      expect(await listed(third, '/api/timeline', originalId)).toMatchObject(state);
+      expect(await listed(third, '/api/timeline', repostId)).toMatchObject(state);
+    };
+
+    for (const unlikeId of [repostId, originalId]) {
+      const liked = await third.post(`/api/posts/${repostId}/like`);
+      expect(liked.body).toEqual({ liked: true, likeCount: 1 });
+      const again = await third.post(`/api/posts/${originalId}/like`);
+      expect(again.body).toEqual({ liked: true, likeCount: 1 });
+      await expectBoth({ liked: true, likeCount: 1 });
+
+      const unliked = await third.delete(`/api/posts/${unlikeId}/like`);
+      expect(unliked.body).toEqual({ liked: false, likeCount: 0 });
+      await expectBoth({ liked: false, likeCount: 0 });
+    }
+  });
+
+  it('keeps replies and likes on the original after the repost is undone', async () => {
+    const { author, reposter, third, originalId, repostId } = await setUpRepost();
+
+    const reply = await third.post(`/api/posts/${repostId}/reply`).send({ text: 'a reply' });
+    expect(reply.status).toBe(201);
+    expect(reply.body.replyToId).toBe(originalId);
+    await third.post(`/api/posts/${repostId}/like`);
+
+    const expectOriginal = async () => {
+      const detail = await author.get(`/api/posts/${originalId}`);
+      expect(detail.status).toBe(200);
+      expect(detail.body.post.likeCount).toBe(1);
+      expect(detail.body.replies).toHaveLength(1);
+      expect(detail.body.replies[0]).toMatchObject({ id: reply.body.id, replyToId: originalId });
+    };
+    await expectOriginal();
+
+    const unrepost = await reposter.delete(`/api/posts/${repostId}/repost`);
+    expect(unrepost.body).toEqual({ reposted: false });
+    expect((await reposter.get(`/api/posts/${repostId}`)).status).toBe(404);
+    await expectOriginal();
+  });
+
+  it('opens and reposts the original through a repost id', async () => {
+    const { third, reposter, originalId, repostId } = await setUpRepost();
+    const reply = await third.post(`/api/posts/${originalId}/reply`).send({ text: 'a reply' });
+
+    const detail = await reposter.get(`/api/posts/${repostId}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.post).toMatchObject({
+      id: originalId,
+      text: 'the original',
+      repostOf: null,
+      reposted: true,
+    });
+    expect(detail.body.replies.map((row: { id: string }) => row.id)).toEqual([reply.body.id]);
+
+    const second = await third.post(`/api/posts/${repostId}/repost`);
+    expect(second.status).toBe(201);
+    expect(second.body.post).toMatchObject({
+      repostOfId: originalId,
+      repostOf: { id: originalId },
+      reposted: true,
+    });
+
+    // Undoing through someone else's repost id removes only the caller's own.
+    const undone = await third.delete(`/api/posts/${repostId}/repost`);
+    expect(undone.body).toEqual({ reposted: false });
+    expect((await third.get(`/api/posts/${second.body.post.id}`)).status).toBe(404);
+    expect(await listed(reposter, '/api/timeline', repostId)).toMatchObject({ reposted: true });
+  });
+});
+
 describe('mentions, topics, and search', () => {
   it('lists exact topic matches newest first and finds users and posts', async () => {
     const agent = request.agent(app);

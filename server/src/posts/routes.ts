@@ -13,8 +13,8 @@ export const postsRouter = Router();
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 
-// A repost embeds this narrow original shape. Interaction state belongs to
-// the displayed post row and is deliberately not duplicated in the wrapper.
+// A repost is a pointer: its row embeds this narrow original shape, and all
+// interaction state belongs to the original post.
 const originalPostSelect = {
   id: true,
   text: true,
@@ -31,24 +31,26 @@ const replyOrderBy: Prisma.PostOrderByWithRelationInput[] = [
   { id: 'asc' },
 ];
 
+const interactionSelect = (viewerId: string | null) => ({
+  _count: { select: { likes: true } },
+  ...(viewerId ? {
+    likes: {
+      where: { userId: viewerId },
+      select: { userId: true },
+    },
+    reposts: {
+      where: { authorId: viewerId },
+      select: { id: true },
+    },
+  } : {}),
+} as const);
+
 // Shape returned for a timeline/created post. Text is always returned in full;
 // the 140-grapheme fold is a client display concern.
-const viewerInteractionSelect = (viewerId: string | null) => viewerId ? {
-  likes: {
-    where: { userId: viewerId },
-    select: { userId: true },
-  },
-  reposts: {
-    where: { authorId: viewerId },
-    select: { id: true },
-  },
-} : {};
-
 export const postSelect = (viewerId: string | null) => ({
   ...originalPostSelect,
-  _count: { select: { likes: true } },
-  ...viewerInteractionSelect(viewerId),
-  repostOf: { select: originalPostSelect },
+  ...interactionSelect(viewerId),
+  repostOf: { select: { ...originalPostSelect, ...interactionSelect(viewerId) } },
 } as const);
 
 const detailSelect = (viewerId: string | null) => ({
@@ -62,14 +64,37 @@ const detailSelect = (viewerId: string | null) => ({
 type PostRow = Prisma.PostGetPayload<{ select: ReturnType<typeof postSelect> }>;
 type DetailRow = Prisma.PostGetPayload<{ select: ReturnType<typeof detailSelect> }>;
 
-export function serializePost(post: PostRow) {
-  const { _count, likes = [], reposts = [], ...rest } = post;
+type InteractionRow = Pick<PostRow, '_count' | 'likes' | 'reposts'>;
+
+function splitInteraction<T extends InteractionRow>(row: T) {
+  const { _count, likes = [], reposts = [], ...fields } = row;
   return {
-    ...rest,
-    likeCount: _count.likes,
-    liked: likes.length > 0,
-    reposted: reposts.length > 0,
+    fields,
+    state: {
+      likeCount: _count.likes,
+      liked: likes.length > 0,
+      reposted: reposts.length > 0,
+    },
   };
+}
+
+export function serializePost(post: PostRow) {
+  const { fields, state } = splitInteraction(post);
+  const original = post.repostOf ? splitInteraction(post.repostOf) : null;
+  return {
+    ...fields,
+    repostOf: original?.fields ?? null,
+    ...(original?.state ?? state),
+  };
+}
+
+// Resolves a repost id to its original post id, and any other post id to itself.
+async function findOriginalId(id: string) {
+  const post = await prisma.post.findUnique({
+    where: { id },
+    select: { id: true, repostOfId: true },
+  });
+  return post ? post.repostOfId ?? post.id : null;
 }
 
 export function parsePostText(req: Request, res: Response) {
@@ -246,8 +271,9 @@ postsRouter.get('/search', asyncHandler(async (req: Request, res: Response) => {
 
 postsRouter.get('/posts/:id', asyncHandler(async (req: Request, res: Response) => {
   const viewerId = req.session.userId ?? null;
-  const post = await prisma.post.findUnique({
-    where: { id: req.params.id },
+  const postId = await findOriginalId(req.params.id);
+  const post = postId && await prisma.post.findUnique({
+    where: { id: postId },
     select: detailSelect(viewerId),
   });
   if (!post) return res.status(404).json({ error: 'post not found' });
@@ -264,17 +290,14 @@ postsRouter.post('/posts/:id/reply', requireAuth, asyncHandler(async (req: Reque
   const text = parsePostText(req, res);
   if (text === null) return;
 
-  const parent = await prisma.post.findUnique({
-    where: { id: req.params.id },
-    select: { id: true },
-  });
-  if (!parent) return res.status(404).json({ error: 'post not found' });
+  const parentId = await findOriginalId(req.params.id);
+  if (!parentId) return res.status(404).json({ error: 'post not found' });
 
   const reply = await prisma.post.create({
     data: {
       authorId: req.session.userId!,
       text,
-      replyToId: parent.id,
+      replyToId: parentId,
     },
     select: postSelect(req.session.userId!),
   });
@@ -282,60 +305,51 @@ postsRouter.post('/posts/:id/reply', requireAuth, asyncHandler(async (req: Reque
 }));
 
 postsRouter.post('/posts/:id/like', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  const post = await prisma.post.findUnique({
-    where: { id: req.params.id },
-    select: { id: true },
-  });
-  if (!post) return res.status(404).json({ error: 'post not found' });
+  const postId = await findOriginalId(req.params.id);
+  if (!postId) return res.status(404).json({ error: 'post not found' });
 
   await prisma.like.upsert({
     where: {
       userId_postId: {
         userId: req.session.userId!,
-        postId: post.id,
+        postId,
       },
     },
-    create: { userId: req.session.userId!, postId: post.id },
+    create: { userId: req.session.userId!, postId },
     update: {},
   });
 
-  const likeCount = await prisma.like.count({ where: { postId: post.id } });
+  const likeCount = await prisma.like.count({ where: { postId } });
   return res.json({ liked: true, likeCount });
 }));
 
 postsRouter.delete('/posts/:id/like', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  const post = await prisma.post.findUnique({
-    where: { id: req.params.id },
-    select: { id: true },
-  });
-  if (!post) return res.status(404).json({ error: 'post not found' });
+  const postId = await findOriginalId(req.params.id);
+  if (!postId) return res.status(404).json({ error: 'post not found' });
 
   await prisma.like.deleteMany({
-    where: { userId: req.session.userId!, postId: post.id },
+    where: { userId: req.session.userId!, postId },
   });
-  const likeCount = await prisma.like.count({ where: { postId: post.id } });
+  const likeCount = await prisma.like.count({ where: { postId } });
   return res.json({ liked: false, likeCount });
 }));
 
 postsRouter.post('/posts/:id/repost', requireAuth, asyncHandler(async (req: Request, res: Response) => {
   if (!(await assertPostingAllowed(req.session.userId!, res))) return;
-  const original = await prisma.post.findUnique({
-    where: { id: req.params.id },
-    select: { id: true },
-  });
-  if (!original) return res.status(404).json({ error: 'post not found' });
+  const originalId = await findOriginalId(req.params.id);
+  if (!originalId) return res.status(404).json({ error: 'post not found' });
 
   const repost = await prisma.post.upsert({
     where: {
       authorId_repostOfId: {
         authorId: req.session.userId!,
-        repostOfId: original.id,
+        repostOfId: originalId,
       },
     },
     create: {
       authorId: req.session.userId!,
       text: '',
-      repostOfId: original.id,
+      repostOfId: originalId,
     },
     update: {},
     select: postSelect(req.session.userId!),
@@ -344,21 +358,18 @@ postsRouter.post('/posts/:id/repost', requireAuth, asyncHandler(async (req: Requ
 }));
 
 postsRouter.delete('/posts/:id/repost', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  const original = await prisma.post.findUnique({
-    where: { id: req.params.id },
-    select: { id: true },
-  });
-  if (!original) return res.status(404).json({ error: 'post not found' });
+  const originalId = await findOriginalId(req.params.id);
+  if (!originalId) return res.status(404).json({ error: 'post not found' });
 
   const reposts = await prisma.post.findMany({
-    where: { authorId: req.session.userId!, repostOfId: original.id },
+    where: { authorId: req.session.userId!, repostOfId: originalId },
     select: { id: true },
   });
   if (reposts.length > 0) {
     const repostIds = reposts.map((repost) => repost.id);
     await prisma.$transaction(async (tx) => {
-      // Likes point at the repost row, so remove those before deleting the
-      // wrapper. Likes on the original post are unaffected.
+      // New likes land on the original, but a like stored on the repost row
+      // itself would block its deletion. Likes on the original are unaffected.
       await tx.like.deleteMany({ where: { postId: { in: repostIds } } });
       await tx.post.deleteMany({ where: { id: { in: repostIds } } });
     });
