@@ -10,6 +10,7 @@ import type { AuthLimits } from './rateLimit.js';
 import { requireAuth } from './requireAuth.js';
 import { openSession } from './sessionUser.js';
 import { VALID_TOKEN_VALUE } from '../posts/tokens.js';
+import { findUser, isTaken } from '../users/lookup.js';
 import {
   ACTIVATION_TOKEN_TTL_MS,
   createVerificationToken,
@@ -45,9 +46,10 @@ function clientAddress(req: Request) {
   return req.ip ?? '';
 }
 
-// Hashed so that a long identifier cannot make a large key.
+// Lowercased so that every spelling of an identifier shares one limit, and
+// hashed so that a long one cannot make a large key.
 function loginKey(req: Request, identifier: string) {
-  return hashVerificationToken(JSON.stringify([clientAddress(req), identifier]));
+  return hashVerificationToken(JSON.stringify([clientAddress(req), identifier.toLowerCase()]));
 }
 
 function isNonEmptyString(v: unknown): v is string {
@@ -140,8 +142,8 @@ authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Respons
     return tooManyRequests(res, 'too many registrations', retryAfterSeconds);
   }
 
-  const { handle: rawHandle, displayName, email, password, bio } = req.body ?? {};
-  if (!isNonEmptyString(rawHandle) || !isNonEmptyString(email) || !isNonEmptyString(password)) {
+  const { handle: rawHandle, displayName, email: rawEmail, password, bio } = req.body ?? {};
+  if (!isNonEmptyString(rawHandle) || !isNonEmptyString(rawEmail) || !isNonEmptyString(password)) {
     return res.status(400).json({ error: 'handle, email, and password are required' });
   }
   const handle = rawHandle.trim();
@@ -150,6 +152,7 @@ authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Respons
       error: `handle must be 1-${MAX_HANDLE_LENGTH} characters: letters, numbers, "_" or "-"`,
     });
   }
+  const email = rawEmail.trim();
   if (!email.includes('@')) {
     return res.status(400).json({ error: 'email must contain "@"' });
   }
@@ -157,6 +160,9 @@ authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Respons
   const trimmedBio = typeof bio === 'string' ? bio.trim() : '';
   const lengthError = profileLengthError(trimmedName, trimmedBio);
   if (lengthError) return res.status(400).json({ error: lengthError });
+  if (await isTaken('handle', handle) || await isTaken('email', email)) {
+    return res.status(409).json({ error: 'handle or email already in use' });
+  }
 
   try {
     const { sessionVersion, ...user } = await prisma.user.create({
@@ -177,7 +183,7 @@ authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Respons
     if (err instanceof ActivationEmailUnavailableError) {
       return res.status(503).json({ error: 'activation email unavailable' });
     }
-    // Unique constraint (handle or email already taken).
+    // Unique constraint: a parallel request took the handle or email.
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
       return res.status(409).json({ error: 'handle or email already in use' });
     }
@@ -257,10 +263,11 @@ authRouter.post('/auth/resend-activation', requireAuth, asyncHandler(async (req:
 }));
 
 authRouter.post('/auth/login', asyncHandler(async (req: Request, res: Response) => {
-  const { identifier, password } = req.body ?? {};
-  if (!isNonEmptyString(identifier) || !isNonEmptyString(password)) {
+  const { identifier: rawIdentifier, password } = req.body ?? {};
+  if (!isNonEmptyString(rawIdentifier) || !isNonEmptyString(password)) {
     return res.status(400).json({ error: 'identifier and password are required' });
   }
+  const identifier = rawIdentifier.trim();
 
   // Count the attempt as a failure until the password proves correct.
   const { loginFailures } = authLimits(req);
@@ -272,10 +279,13 @@ authRouter.post('/auth/login', asyncHandler(async (req: Request, res: Response) 
 
   try {
     // Email first: accounts older than the handle rule may have another user's
-    // email as their handle.
+    // email as their handle. Such a handle may also have outer spaces, so the
+    // untrimmed identifier is tried last.
+    const account = { ...publicUser, passwordHash: true, sessionVersion: true } as const;
     const user =
-      (await prisma.user.findUnique({ where: { email: identifier } })) ??
-      (await prisma.user.findUnique({ where: { handle: identifier } }));
+      (await findUser('email', identifier, account)) ??
+      (await findUser('handle', identifier, account)) ??
+      (await prisma.user.findUnique({ where: { handle: rawIdentifier }, select: account }));
     if (!user || !(await verifyPassword(password, user.passwordHash))) {
       return res.status(401).json({ error: 'invalid credentials' });
     }
@@ -319,10 +329,11 @@ authRouter.post('/auth/change-password', requireAuth, asyncHandler(async (req: R
 }));
 
 authRouter.post('/auth/change-email', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  const { currentPassword, newEmail } = req.body ?? {};
-  if (!isNonEmptyString(currentPassword) || !isNonEmptyString(newEmail)) {
+  const { currentPassword, newEmail: rawNewEmail } = req.body ?? {};
+  if (!isNonEmptyString(currentPassword) || !isNonEmptyString(rawNewEmail)) {
     return res.status(400).json({ error: 'currentPassword and newEmail are required' });
   }
+  const newEmail = rawNewEmail.trim();
   if (!newEmail.includes('@')) {
     return res.status(400).json({ error: 'newEmail must contain "@"' });
   }
@@ -339,15 +350,11 @@ authRouter.post('/auth/change-email', requireAuth, asyncHandler(async (req: Requ
   if (!(await verifyPassword(currentPassword, user.passwordHash))) {
     return res.status(401).json({ error: 'invalid current password' });
   }
-  if (newEmail === user.email) {
+  if (newEmail.toLowerCase() === user.email.toLowerCase()) {
     return res.status(400).json({ error: 'new email must be different' });
   }
 
-  const existing = await prisma.user.findUnique({
-    where: { email: newEmail },
-    select: { id: true },
-  });
-  if (existing) {
+  if (await isTaken('email', newEmail)) {
     return res.status(409).json({ error: 'email already in use' });
   }
 
@@ -411,11 +418,10 @@ authRouter.post('/auth/confirm-email-change', asyncHandler(async (req: Request, 
         return { status: 'invalid' as const };
       }
 
-      const owner = await tx.user.findUnique({
-        where: { email: pending.pendingEmail },
-        select: { id: true },
-      });
-      if (owner && owner.id !== pending.userId) {
+      if (await isTaken('email', pending.pendingEmail, {
+        exceptUserId: pending.userId,
+        client: tx,
+      })) {
         return { status: 'conflict' as const };
       }
 
@@ -466,10 +472,7 @@ authRouter.post('/auth/request-password-reset', asyncHandler(async (req: Request
     return res.status(400).json({ error: 'email is required' });
   }
 
-  const user = await prisma.user.findUnique({
-    where: { email },
-    select: { id: true, email: true },
-  });
+  const user = await findUser('email', email.trim(), { id: true, email: true });
   // An unknown email and a repeated request get the same answer as a sent mail.
   // Check the wait before issuing a token, which would replace the link already sent.
   if (user && passwordResetMails.take(user.id) === 0) {

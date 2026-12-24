@@ -3,6 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import { publicAuthor } from '../auth/publicUser.js';
 import { requireAuth } from '../auth/requireAuth.js';
 import { prisma } from '../db.js';
+import { findUser } from '../users/lookup.js';
 import { asyncHandler } from '../util/asyncHandler.js';
 import { decryptMessage, encryptMessage } from './crypto.js';
 
@@ -93,10 +94,7 @@ messagesRouter.get('/messages', asyncHandler(async (req: Request, res: Response)
 
 messagesRouter.get('/messages/:handle', asyncHandler(async (req: Request, res: Response) => {
   const viewerId = req.userId!;
-  const participant = await prisma.user.findUnique({
-    where: { handle: req.params.handle },
-    select: publicAuthor,
-  });
+  const participant = await findUser('handle', req.params.handle, publicAuthor);
   if (!participant || participant.id === viewerId) {
     return res.status(404).json({ error: 'conversation not found' });
   }
@@ -138,10 +136,7 @@ messagesRouter.post('/messages/:handle', asyncHandler(async (req: Request, res: 
   if (text === null) return;
 
   const viewerId = req.userId!;
-  const recipient = await prisma.user.findUnique({
-    where: { handle: req.params.handle },
-    select: publicAuthor,
-  });
+  const recipient = await findUser('handle', req.params.handle, publicAuthor);
   if (!recipient || recipient.id === viewerId) {
     return res.status(404).json({ error: 'user not found' });
   }

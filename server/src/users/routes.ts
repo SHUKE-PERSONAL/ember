@@ -4,6 +4,7 @@ import { requireAuth } from '../auth/requireAuth.js';
 import { asyncHandler } from '../util/asyncHandler.js';
 import { newestFirst, paginateRows, parsePage } from '../posts/pagination.js';
 import { postSelect, serializePost } from '../posts/routes.js';
+import { findUser } from './lookup.js';
 
 export const usersRouter = Router();
 
@@ -22,10 +23,7 @@ const profileShape = {
 } as const;
 
 async function getProfile(handle: string, viewerId: string | null) {
-  const user = await prisma.user.findUnique({
-    where: { handle },
-    select: profileShape,
-  });
+  const user = await findUser('handle', handle, profileShape);
   if (!user) return null;
 
   const follow = viewerId
@@ -61,10 +59,7 @@ async function requireProfile(handle: string, viewerId: string | null, res: Resp
 }
 
 usersRouter.get('/users/:handle/posts', asyncHandler(async (req: Request, res: Response) => {
-  const user = await prisma.user.findUnique({
-    where: { handle: req.params.handle },
-    select: { id: true },
-  });
+  const user = await findUser('handle', req.params.handle, { id: true });
   if (!user) return res.status(404).json({ error: 'user not found' });
 
   const pageRequest = parsePage(req, res);

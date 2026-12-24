@@ -177,6 +177,16 @@ describe('auth limits', () => {
       expect((await login('ada', 'correct-horse')).status).toBe(429);
     });
 
+    it('counts every spelling of an identifier towards one limit', async () => {
+      await register('Ada');
+      await failLogins(4, 'ada');
+      await failLogins(3, 'ADA');
+      await failLogins(3, 'ada ');
+      for (const identifier of ['Ada', 'ada', 'ADA', 'ada ']) {
+        expect((await login(identifier, 'correct-horse')).status).toBe(429);
+      }
+    });
+
     it('does not let parallel guesses past the limit', async () => {
       await register('ada');
       const results = await Promise.all(

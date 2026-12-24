@@ -416,6 +416,27 @@ describe('user profiles and follows', () => {
     });
   });
 
+  it('serves the profile, posts and follow routes whatever the capitals in the handle', async () => {
+    const author = request.agent(app);
+    const follower = request.agent(app);
+    await registerAndVerify(author, {
+      handle: 'Ada', email: 'ada@example.com', password: 'correct-horse',
+    });
+    await registerAndVerify(follower, {
+      handle: 'grace', email: 'grace@example.com', password: 'correct-horse',
+    });
+    await author.post('/api/posts').send({ text: 'author post' });
+
+    expect((await follower.get('/api/users/ada')).body).toMatchObject({ handle: 'Ada' });
+    const posts = await follower.get('/api/users/ada/posts');
+    expect(posts.body.posts).toMatchObject([{ text: 'author post', author: { handle: 'Ada' } }]);
+    expect((await follower.post('/api/users/ada/follow')).body)
+      .toMatchObject({ handle: 'Ada', followerCount: 1, isFollowing: true });
+    expect((await follower.delete('/api/users/ada/follow')).body)
+      .toMatchObject({ handle: 'Ada', followerCount: 0, isFollowing: false });
+    expect((await author.post('/api/users/ada/follow')).status).toBe(400);
+  });
+
   it('rejects self-follow and paginates profile posts', async () => {
     const agent = request.agent(app);
     await registerAndVerify(agent, {

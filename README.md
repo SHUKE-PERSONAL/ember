@@ -166,11 +166,18 @@ below returns `429` with `retryAfterSeconds`, except where noted. The limits are
 held in memory, so a restart clears them. The client address is Express
 `req.ip`; behind Cloudflare it is an edge address that several people may share.
 
+Capitals do not matter in a handle or email. Login, password reset, and every
+`:handle` route below look for an exact match first. Without one they ignore
+case, and accept the result only when a single account matches. Registration and
+email changes return `409` for a handle or email that another account already
+has in any capitals. Emails and the login identifier are trimmed. Responses
+show a handle or email with the capitals it was registered with.
+
 - `GET /api/health` → `{ "status": "ok" }`
 - `POST /api/auth/register` → create and auto-login an account, then send an activation email; limited to 10 requests per client address per hour, counting rejected ones; `handle` is trimmed and must be 1-30 characters, each a letter or number in any script, `_`, or `-`; `email` must contain `@`; optional `displayName` and `bio` are trimmed and limited to 50 and 160 characters; successful responses include `emailDelivery: "sent"` or `"logged"`
-- `POST /api/auth/login` → authenticate by email or handle; an email match takes precedence; limited to 10 failures per identifier and client address in 15 minutes, after which even the correct password is refused until the wait ends; a successful login clears the failures
+- `POST /api/auth/login` → authenticate by email or handle; an email match takes precedence; limited to 10 failures per identifier, in any capitals, and client address in 15 minutes, after which even the correct password is refused until the wait ends; a successful login clears the failures
 - `POST /api/auth/change-password` → change the authenticated user's password with `{ "currentPassword": "...", "newPassword": "..." }`; returns `204 No Content`; the requesting session stays signed in, every other session of the user ends, and API keys keep working
-- `POST /api/auth/change-email` → request a verified email change with `{ "currentPassword": "...", "newEmail": "..." }`; `newEmail` must contain `@`; returns `202 { "status": "pending" }` and sends a 24-hour confirmation link while the current email remains active; limited to one sent mail per account every 60 seconds
+- `POST /api/auth/change-email` → request a verified email change with `{ "currentPassword": "...", "newEmail": "..." }`; `newEmail` must contain `@` and differ from the current email in more than capitals; returns `202 { "status": "pending" }` and sends a 24-hour confirmation link while the current email remains active; limited to one sent mail per account every 60 seconds
 - `POST /api/auth/confirm-email-change` → consume a 24-hour confirmation token with `{ "token": "..." }`; atomically updates the email, marks it verified, and returns the safe self-facing user
 - `POST /api/auth/request-password-reset` → email a single-use reset link, valid for one hour, with `{ "email": "..." }`; returns `202 { "status": "pending" }` whether or not an account uses the email; a new link replaces the earlier one; limited to 10 requests per client address per hour, counting rejected ones, and to one sent mail per account every 60 seconds, within which a request still returns `202` but sends nothing and leaves the earlier link working; returns `503` when the mail cannot be sent
 - `POST /api/auth/reset-password` → consume a reset token with `{ "token": "...", "newPassword": "..." }`; sets the password, starts a session, and returns the safe self-facing user; an unknown, used, replaced, or expired token or a blank password returns `400`; every earlier session of the user ends, while API keys keep working and `emailVerifiedAt` does not change; a confirmed email change cancels an unused reset link
