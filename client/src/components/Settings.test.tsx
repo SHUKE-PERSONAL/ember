@@ -46,6 +46,14 @@ describe('Settings', () => {
     return container;
   }
 
+  it('says what a password change signs out', () => {
+    const container = renderSettings();
+    expect(container.querySelector('form')?.textContent).toContain(
+      'Changing your password signs out your other devices. API keys keep working; revoke them separately below.',
+    );
+    container.remove();
+  });
+
   it('rejects mismatched confirmation before calling the API', async () => {
     const changePassword = vi.spyOn(api, 'changePassword');
     const container = renderSettings();

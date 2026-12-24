@@ -11,6 +11,7 @@ import {
   api,
   ApiError,
   errorMessage,
+  onSignedOut,
   type ActivationEmailResponse,
   type User,
 } from '../api';
@@ -70,15 +71,20 @@ export function AuthGate({
       .finally(() => setLoading(false));
   }, []);
 
-  const logout = useCallback(() => {
-    api.logout().finally(() => {
-      setUser(null);
-      setShowAuth(false);
-      setBrowsing(true);
-      setActivationPending(false);
-      setActivationDelivery(null);
-    });
+  const showSignedOut = useCallback(() => {
+    setUser(null);
+    setShowAuth(false);
+    setBrowsing(true);
+    setActivationPending(false);
+    setActivationDelivery(null);
   }, []);
+
+  const logout = useCallback(() => {
+    api.logout().finally(showSignedOut);
+  }, [showSignedOut]);
+
+  // Only while signed in: a visitor's first 401 must not skip the welcome screen.
+  useEffect(() => (user ? onSignedOut(showSignedOut) : undefined), [user, showSignedOut]);
 
   if (loading) return <p className="muted">Loading…</p>;
 

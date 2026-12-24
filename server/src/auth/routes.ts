@@ -8,6 +8,7 @@ import { publicUser } from './publicUser.js';
 import { requireApiKeyWhenPresented } from './apiKey.js';
 import type { AuthLimits } from './rateLimit.js';
 import { requireAuth } from './requireAuth.js';
+import { openSession } from './sessionUser.js';
 import { VALID_TOKEN_VALUE } from '../posts/tokens.js';
 import {
   ACTIVATION_TOKEN_TTL_MS,
@@ -158,7 +159,7 @@ authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Respons
   if (lengthError) return res.status(400).json({ error: lengthError });
 
   try {
-    const user = await prisma.user.create({
+    const { sessionVersion, ...user } = await prisma.user.create({
       data: {
         handle,
         displayName: trimmedName || handle,
@@ -166,11 +167,11 @@ authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Respons
         passwordHash: await hashPassword(password),
         bio: trimmedBio || null,
       },
-      select: publicUser,
+      select: { ...publicUser, sessionVersion: true },
     });
     const token = await issueActivationToken(user.id);
     const emailDelivery = await sendActivationEmail(user.email, activationLink(token));
-    req.session.userId = user.id;
+    openSession(req, user.id, sessionVersion);
     return res.status(201).json({ ...user, emailDelivery });
   } catch (err) {
     if (err instanceof ActivationEmailUnavailableError) {
@@ -223,7 +224,7 @@ authRouter.post('/auth/activate', asyncHandler(async (req: Request, res: Respons
 
 authRouter.post('/auth/resend-activation', requireAuth, asyncHandler(async (req: Request, res: Response) => {
   const user = await prisma.user.findUnique({
-    where: { id: req.session.userId! },
+    where: { id: req.userId! },
     select: publicUser,
   });
   if (!user) {
@@ -280,8 +281,8 @@ authRouter.post('/auth/login', asyncHandler(async (req: Request, res: Response) 
     }
 
     loginFailures.clear(key);
-    req.session.userId = user.id;
-    const { passwordHash: _passwordHash, ...safe } = user;
+    const { passwordHash: _passwordHash, sessionVersion, ...safe } = user;
+    openSession(req, user.id, sessionVersion);
     return res.json(safe);
   } catch (err) {
     loginFailures.release(key);
@@ -295,7 +296,7 @@ authRouter.post('/auth/change-password', requireAuth, asyncHandler(async (req: R
     return res.status(400).json({ error: 'currentPassword and newPassword are required' });
   }
 
-  const userId = req.session.userId!;
+  const userId = req.userId!;
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { passwordHash: true },
@@ -308,10 +309,12 @@ authRouter.post('/auth/change-password', requireAuth, asyncHandler(async (req: R
     return res.status(401).json({ error: 'invalid current password' });
   }
 
-  await prisma.user.update({
+  const { sessionVersion } = await prisma.user.update({
     where: { id: userId },
-    data: { passwordHash: await hashPassword(newPassword) },
+    data: { passwordHash: await hashPassword(newPassword), sessionVersion: { increment: 1 } },
+    select: { sessionVersion: true },
   });
+  openSession(req, userId, sessionVersion);
   return res.status(204).end();
 }));
 
@@ -324,7 +327,7 @@ authRouter.post('/auth/change-email', requireAuth, asyncHandler(async (req: Requ
     return res.status(400).json({ error: 'newEmail must contain "@"' });
   }
 
-  const userId = req.session.userId!;
+  const userId = req.userId!;
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { email: true, passwordHash: true },
@@ -508,21 +511,22 @@ authRouter.post('/auth/reset-password', asyncHandler(async (req: Request, res: R
   }
 
   const passwordHash = await hashPassword(newPassword);
-  const user = await prisma.$transaction(async (tx) => {
+  const updated = await prisma.$transaction(async (tx) => {
     // Only one of several parallel requests can delete the row.
     const consumed = await tx.passwordReset.deleteMany({ where: unexpired() });
     if (consumed.count !== 1) return null;
     return tx.user.update({
       where: { id: reset.userId },
-      data: { passwordHash },
-      select: publicUser,
+      data: { passwordHash, sessionVersion: { increment: 1 } },
+      select: { ...publicUser, sessionVersion: true },
     });
   });
-  if (!user) {
+  if (!updated) {
     return res.status(400).json({ error: 'invalid or expired password reset token' });
   }
 
-  req.session.userId = user.id;
+  const { sessionVersion, ...user } = updated;
+  openSession(req, user.id, sessionVersion);
   return res.json(user);
 }));
 
@@ -547,7 +551,7 @@ authRouter.get('/me', requireApiKeyWhenPresented, asyncHandler(async (req: Reque
 }));
 
 authRouter.get('/me', asyncHandler(async (req: Request, res: Response) => {
-  const userId = req.session.userId;
+  const userId = req.userId;
   if (!userId) {
     return res.status(401).json({ error: 'not authenticated' });
   }
@@ -575,7 +579,7 @@ authRouter.patch('/me', requireAuth, asyncHandler(async (req: Request, res: Resp
   const lengthError = profileLengthError(trimmedName ?? '', trimmedBio ?? '');
   if (lengthError) return res.status(400).json({ error: lengthError });
 
-  const userId = req.session.userId!;
+  const userId = req.userId!;
   const current = await prisma.user.findUnique({ where: { id: userId }, select: { handle: true } });
   if (!current) {
     req.session.destroy(() => {});

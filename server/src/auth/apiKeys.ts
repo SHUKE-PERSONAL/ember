@@ -44,7 +44,7 @@ apiKeysRouter.post('/apikeys', asyncHandler(async (req: Request, res: Response) 
   const key = `emb_${randomBytes(32).toString('base64url')}`;
   const apiKey = await prisma.apiKey.create({
     data: {
-      userId: req.session.userId!,
+      userId: req.userId!,
       keyHash: await hashPassword(key),
       keyLookup: hashVerificationToken(key),
       name: name.trim(),
@@ -59,7 +59,7 @@ apiKeysRouter.post('/apikeys', asyncHandler(async (req: Request, res: Response) 
 
 apiKeysRouter.get('/apikeys', asyncHandler(async (req: Request, res: Response) => {
   const apiKeys = await prisma.apiKey.findMany({
-    where: { userId: req.session.userId! },
+    where: { userId: req.userId! },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: apiKeyListSelect,
   });
@@ -68,7 +68,7 @@ apiKeysRouter.get('/apikeys', asyncHandler(async (req: Request, res: Response) =
 
 apiKeysRouter.delete('/apikeys/:id', asyncHandler(async (req: Request, res: Response) => {
   const result = await prisma.apiKey.deleteMany({
-    where: { id: req.params.id, userId: req.session.userId! },
+    where: { id: req.params.id, userId: req.userId! },
   });
   if (result.count === 0) return res.status(404).json({ error: 'API key not found' });
   return res.status(204).end();

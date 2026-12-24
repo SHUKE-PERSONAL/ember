@@ -178,13 +178,13 @@ postsRouter.post('/posts', requireApiKeyWhenPresented, asyncHandler(async (req: 
 }));
 
 postsRouter.post('/posts', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  if (!(await assertPostingAllowed(req.session.userId!, res))) return;
+  if (!(await assertPostingAllowed(req.userId!, res))) return;
   const text = parsePostText(req, res);
   if (text === null) return;
 
   const post = await prisma.post.create({
-    data: { authorId: req.session.userId!, text },
-    select: postSelect(req.session.userId!),
+    data: { authorId: req.userId!, text },
+    select: postSelect(req.userId!),
   });
   return res.status(201).json(serializePost(post));
 }));
@@ -194,7 +194,7 @@ postsRouter.get('/topics/:tag/posts', asyncHandler(async (req: Request, res: Res
   if (!tag) return res.status(400).json({ error: 'invalid topic' });
   const pageRequest = parsePage(req, res);
   if (!pageRequest) return;
-  const viewerId = req.session.userId ?? null;
+  const viewerId = req.userId ?? null;
 
   const rows = await prisma.post.findMany({
     where: { text: { contains: `#${tag}`, mode: 'insensitive' }, AND: pageRequest.after },
@@ -216,7 +216,7 @@ postsRouter.get('/search', asyncHandler(async (req: Request, res: Response) => {
   const pageRequest = parsePage(req, res);
   if (!pageRequest) return;
   const { limit, after } = pageRequest;
-  const viewerId = req.session.userId ?? null;
+  const viewerId = req.userId ?? null;
 
   const [rows, users] = await Promise.all([
     prisma.post.findMany({
@@ -250,7 +250,7 @@ postsRouter.get('/search', asyncHandler(async (req: Request, res: Response) => {
 }));
 
 postsRouter.get('/posts/:id', asyncHandler(async (req: Request, res: Response) => {
-  const viewerId = req.session.userId ?? null;
+  const viewerId = req.userId ?? null;
   const postId = await findOriginalId(req.params.id);
   const post = postId && await prisma.post.findUnique({
     where: { id: postId },
@@ -277,7 +277,7 @@ postsRouter.delete('/posts/:id', requireAuth, asyncHandler(async (req: Request, 
       select: { authorId: true, repostOfId: true },
     });
     if (!post || post.repostOfId) return 404;
-    if (post.authorId !== req.session.userId) return 403;
+    if (post.authorId !== req.userId) return 403;
 
     await tx.like.deleteMany({ where: { post: { OR: [{ id }, { repostOfId: id }] } } });
     await tx.post.deleteMany({ where: { repostOfId: id } });
@@ -291,7 +291,7 @@ postsRouter.delete('/posts/:id', requireAuth, asyncHandler(async (req: Request, 
 }));
 
 postsRouter.post('/posts/:id/reply', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  if (!(await assertPostingAllowed(req.session.userId!, res))) return;
+  if (!(await assertPostingAllowed(req.userId!, res))) return;
   const text = parsePostText(req, res);
   if (text === null) return;
 
@@ -300,11 +300,11 @@ postsRouter.post('/posts/:id/reply', requireAuth, asyncHandler(async (req: Reque
 
   const reply = await prisma.post.create({
     data: {
-      authorId: req.session.userId!,
+      authorId: req.userId!,
       text,
       replyToId: parentId,
     },
-    select: postSelect(req.session.userId!),
+    select: postSelect(req.userId!),
   });
   return res.status(201).json(serializePost(reply));
 }));
@@ -316,11 +316,11 @@ postsRouter.post('/posts/:id/like', requireAuth, asyncHandler(async (req: Reques
   await prisma.like.upsert({
     where: {
       userId_postId: {
-        userId: req.session.userId!,
+        userId: req.userId!,
         postId,
       },
     },
-    create: { userId: req.session.userId!, postId },
+    create: { userId: req.userId!, postId },
     update: {},
   });
 
@@ -333,31 +333,31 @@ postsRouter.delete('/posts/:id/like', requireAuth, asyncHandler(async (req: Requ
   if (!postId) return res.status(404).json({ error: 'post not found' });
 
   await prisma.like.deleteMany({
-    where: { userId: req.session.userId!, postId },
+    where: { userId: req.userId!, postId },
   });
   const likeCount = await prisma.like.count({ where: { postId } });
   return res.json({ liked: false, likeCount });
 }));
 
 postsRouter.post('/posts/:id/repost', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  if (!(await assertPostingAllowed(req.session.userId!, res))) return;
+  if (!(await assertPostingAllowed(req.userId!, res))) return;
   const originalId = await findOriginalId(req.params.id);
   if (!originalId) return res.status(404).json({ error: 'post not found' });
 
   const repost = await prisma.post.upsert({
     where: {
       authorId_repostOfId: {
-        authorId: req.session.userId!,
+        authorId: req.userId!,
         repostOfId: originalId,
       },
     },
     create: {
-      authorId: req.session.userId!,
+      authorId: req.userId!,
       text: '',
       repostOfId: originalId,
     },
     update: {},
-    select: postSelect(req.session.userId!),
+    select: postSelect(req.userId!),
   });
   return res.status(201).json({ reposted: true, post: serializePost(repost) });
 }));
@@ -367,7 +367,7 @@ postsRouter.delete('/posts/:id/repost', requireAuth, asyncHandler(async (req: Re
   if (!originalId) return res.status(404).json({ error: 'post not found' });
 
   const reposts = await prisma.post.findMany({
-    where: { authorId: req.session.userId!, repostOfId: originalId },
+    where: { authorId: req.userId!, repostOfId: originalId },
     select: { id: true },
   });
   if (reposts.length > 0) {
@@ -385,7 +385,7 @@ postsRouter.delete('/posts/:id/repost', requireAuth, asyncHandler(async (req: Re
 // Signed-in users get their own and followed authors' posts, or every post with
 // `scope=everyone`. Visitors get every post either way.
 postsRouter.get('/timeline', asyncHandler(async (req: Request, res: Response) => {
-  const userId = req.session.userId ?? null;
+  const userId = req.userId ?? null;
 
   const { scope } = req.query;
   if (scope !== undefined && scope !== 'everyone') {

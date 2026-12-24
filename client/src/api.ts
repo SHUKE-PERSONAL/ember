@@ -202,6 +202,20 @@ export function errorMessage(error: unknown, fallback: string) {
     : `Too many requests. Try again in ${waitTime(retryAfterSeconds)}.`;
 }
 
+// The server's text for a request that needs a signed-in user. Other 401s, such
+// as a wrong current password, leave the session as it is.
+const SIGNED_OUT_ERROR = 'not authenticated';
+const signedOutListeners = new Set<() => void>();
+
+// Calls the listener whenever a request finds the session ended. Returns the
+// function that stops it.
+export function onSignedOut(listener: () => void) {
+  signedOutListeners.add(listener);
+  return () => {
+    signedOutListeners.delete(listener);
+  };
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: 'include',
@@ -216,6 +230,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       if (typeof body?.error === 'string') message = body.error;
     } catch {
       // non-JSON error body — keep statusText
+    }
+    if (res.status === 401 && message === SIGNED_OUT_ERROR) {
+      signedOutListeners.forEach((listener) => listener());
     }
     throw new ApiError(res.status, message, body);
   }

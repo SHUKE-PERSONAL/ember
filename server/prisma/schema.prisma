@@ -23,6 +23,8 @@ model User {
   bio             String?
   emailVerifiedAt DateTime?
   createdAt       DateTime  @default(now())
+  // Raised with every password change or reset; ends sessions opened before it.
+  sessionVersion  Int       @default(0)
 
   posts              Post[]
   following          Follow[]            @relation("follower")

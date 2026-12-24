@@ -39,8 +39,9 @@ when you want to post, reply, like, repost, follow, or use Messages.
 Signed-in users can open Settings from the main navigation to change their
 password or request an email change without ending the current session, or
 manage API keys for external agents. "Forgot password?" on the login form emails
-a link to choose a new password. Email changes keep the current address
-active until the confirmation link is opened. API-key secrets are shown only
+a link to choose a new password. Changing or resetting a password signs out
+every other session; API keys keep working until revoked. Email changes keep
+the current address active until the confirmation link is opened. API-key secrets are shown only
 in the immediate creation result; copy the secret before dismissing it because
 it cannot be recovered later. The Settings list shows only masked metadata,
 and revocation requires explicit confirmation.
@@ -168,11 +169,11 @@ held in memory, so a restart clears them. The client address is Express
 - `GET /api/health` → `{ "status": "ok" }`
 - `POST /api/auth/register` → create and auto-login an account, then send an activation email; limited to 10 requests per client address per hour, counting rejected ones; `handle` is trimmed and must be 1-30 characters, each a letter or number in any script, `_`, or `-`; `email` must contain `@`; optional `displayName` and `bio` are trimmed and limited to 50 and 160 characters; successful responses include `emailDelivery: "sent"` or `"logged"`
 - `POST /api/auth/login` → authenticate by email or handle; an email match takes precedence; limited to 10 failures per identifier and client address in 15 minutes, after which even the correct password is refused until the wait ends; a successful login clears the failures
-- `POST /api/auth/change-password` → change the authenticated user's password with `{ "currentPassword": "...", "newPassword": "..." }`; returns `204 No Content`
+- `POST /api/auth/change-password` → change the authenticated user's password with `{ "currentPassword": "...", "newPassword": "..." }`; returns `204 No Content`; the requesting session stays signed in, every other session of the user ends, and API keys keep working
 - `POST /api/auth/change-email` → request a verified email change with `{ "currentPassword": "...", "newEmail": "..." }`; `newEmail` must contain `@`; returns `202 { "status": "pending" }` and sends a 24-hour confirmation link while the current email remains active; limited to one sent mail per account every 60 seconds
 - `POST /api/auth/confirm-email-change` → consume a 24-hour confirmation token with `{ "token": "..." }`; atomically updates the email, marks it verified, and returns the safe self-facing user
 - `POST /api/auth/request-password-reset` → email a single-use reset link, valid for one hour, with `{ "email": "..." }`; returns `202 { "status": "pending" }` whether or not an account uses the email; a new link replaces the earlier one; limited to 10 requests per client address per hour, counting rejected ones, and to one sent mail per account every 60 seconds, within which a request still returns `202` but sends nothing and leaves the earlier link working; returns `503` when the mail cannot be sent
-- `POST /api/auth/reset-password` → consume a reset token with `{ "token": "...", "newPassword": "..." }`; sets the password, starts a session, and returns the safe self-facing user; an unknown, used, replaced, or expired token or a blank password returns `400`; other sessions stay signed in and `emailVerifiedAt` does not change; a confirmed email change cancels an unused reset link
+- `POST /api/auth/reset-password` → consume a reset token with `{ "token": "...", "newPassword": "..." }`; sets the password, starts a session, and returns the safe self-facing user; an unknown, used, replaced, or expired token or a blank password returns `400`; every earlier session of the user ends, while API keys keep working and `emailVerifiedAt` does not change; a confirmed email change cancels an unused reset link
 - `POST /api/auth/activate` → activate an account with `{ "token": "..." }`
 - `POST /api/auth/resend-activation` → resend the authenticated user's activation email; successful delivery responses include `emailDelivery: "sent"` or `"logged"` (`"not-needed"` when already verified)
 - `GET /api/me` → the authenticated user's account, including `emailVerifiedAt`; accepts the session cookie or `Authorization: Bearer <key>`

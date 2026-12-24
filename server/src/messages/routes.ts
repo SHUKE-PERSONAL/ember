@@ -81,7 +81,7 @@ function parseMessageText(req: Request, res: Response) {
 }
 
 messagesRouter.get('/messages', asyncHandler(async (req: Request, res: Response) => {
-  const viewerId = req.session.userId!;
+  const viewerId = req.userId!;
   const rows = await prisma.message.findMany({
     where: { OR: [{ senderId: viewerId }, { recipientId: viewerId }] },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -92,7 +92,7 @@ messagesRouter.get('/messages', asyncHandler(async (req: Request, res: Response)
 }));
 
 messagesRouter.get('/messages/:handle', asyncHandler(async (req: Request, res: Response) => {
-  const viewerId = req.session.userId!;
+  const viewerId = req.userId!;
   const participant = await prisma.user.findUnique({
     where: { handle: req.params.handle },
     select: publicAuthor,
@@ -137,7 +137,7 @@ messagesRouter.post('/messages/:handle', asyncHandler(async (req: Request, res: 
   const text = parseMessageText(req, res);
   if (text === null) return;
 
-  const viewerId = req.session.userId!;
+  const viewerId = req.userId!;
   const recipient = await prisma.user.findUnique({
     where: { handle: req.params.handle },
     select: publicAuthor,
