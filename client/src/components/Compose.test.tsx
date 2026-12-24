@@ -41,7 +41,7 @@ describe('Compose', () => {
 
     await act(async () => {
       root = createRoot(container);
-      root.render(<Compose user={user} onPosted={vi.fn()} />);
+      root.render(<Compose user={user} onPosted={vi.fn()} onUserChange={vi.fn()} />);
     });
     const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
     const form = container.querySelector('form');
@@ -60,11 +60,12 @@ describe('Compose', () => {
       emailVerifiedAt: null,
       emailDelivery: 'sent',
     });
+    const onUserChange = vi.fn();
     const container = document.createElement('div');
 
     await act(async () => {
       root = createRoot(container);
-      root.render(<Compose user={{ ...user, emailVerifiedAt: null }} onPosted={vi.fn()} />);
+      root.render(<Compose user={{ ...user, emailVerifiedAt: null }} onPosted={vi.fn()} onUserChange={onUserChange} />);
     });
     expect(container.textContent).toContain('Verify your email before posting.');
 
@@ -74,6 +75,8 @@ describe('Compose', () => {
     });
     expect(resend).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('Activation email sent.');
+    expect(container.textContent).toContain('Verify your email before posting.');
+    expect(onUserChange).not.toHaveBeenCalled();
   });
 
   it('identifies a development-only logged activation link', async () => {
@@ -86,7 +89,7 @@ describe('Compose', () => {
 
     await act(async () => {
       root = createRoot(container);
-      root.render(<Compose user={{ ...user, emailVerifiedAt: null }} onPosted={vi.fn()} />);
+      root.render(<Compose user={{ ...user, emailVerifiedAt: null }} onPosted={vi.fn()} onUserChange={vi.fn()} />);
     });
 
     await act(async () => {
@@ -106,7 +109,7 @@ describe('Compose', () => {
 
     await act(async () => {
       root = createRoot(container);
-      root.render(<Compose user={{ ...user, emailVerifiedAt: null }} onPosted={vi.fn()} />);
+      root.render(<Compose user={{ ...user, emailVerifiedAt: null }} onPosted={vi.fn()} onUserChange={vi.fn()} />);
     });
 
     await act(async () => {

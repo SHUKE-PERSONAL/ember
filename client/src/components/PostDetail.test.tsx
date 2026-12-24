@@ -52,13 +52,14 @@ describe('PostDetail posting notices', () => {
       emailVerifiedAt: null,
       emailDelivery: 'sent',
     });
+    const onUserChange = vi.fn();
     const container = document.createElement('div');
 
     await act(async () => {
       root = createRoot(container);
       root.render(
         <AuthProvider user={{ ...verifiedUser, emailVerifiedAt: null }} showAuth={vi.fn()}>
-          <PostDetail id="post-id" user={{ ...verifiedUser, emailVerifiedAt: null }} logout={vi.fn()} />
+          <PostDetail id="post-id" user={{ ...verifiedUser, emailVerifiedAt: null }} logout={vi.fn()} onUserChange={onUserChange} />
         </AuthProvider>,
       );
       await Promise.resolve();
@@ -71,6 +72,8 @@ describe('PostDetail posting notices', () => {
     });
     expect(resend).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('Activation email sent.');
+    expect(container.textContent).toContain('Verify your email before replying.');
+    expect(onUserChange).not.toHaveBeenCalled();
   });
 
   it('identifies a development-only logged activation link', async () => {
@@ -86,7 +89,7 @@ describe('PostDetail posting notices', () => {
       root = createRoot(container);
       root.render(
         <AuthProvider user={{ ...verifiedUser, emailVerifiedAt: null }} showAuth={vi.fn()}>
-          <PostDetail id="post-id" user={{ ...verifiedUser, emailVerifiedAt: null }} logout={vi.fn()} />
+          <PostDetail id="post-id" user={{ ...verifiedUser, emailVerifiedAt: null }} logout={vi.fn()} onUserChange={vi.fn()} />
         </AuthProvider>,
       );
       await Promise.resolve();
@@ -112,7 +115,7 @@ describe('PostDetail posting notices', () => {
       root = createRoot(container);
       root.render(
         <AuthProvider user={{ ...verifiedUser, emailVerifiedAt: null }} showAuth={vi.fn()}>
-          <PostDetail id="post-id" user={{ ...verifiedUser, emailVerifiedAt: null }} logout={vi.fn()} />
+          <PostDetail id="post-id" user={{ ...verifiedUser, emailVerifiedAt: null }} logout={vi.fn()} onUserChange={vi.fn()} />
         </AuthProvider>,
       );
       await Promise.resolve();
@@ -141,7 +144,7 @@ describe('PostDetail posting notices', () => {
       root = createRoot(container);
       root.render(
         <AuthProvider user={verifiedUser} showAuth={vi.fn()}>
-          <PostDetail id="post-id" user={verifiedUser} logout={vi.fn()} />
+          <PostDetail id="post-id" user={verifiedUser} logout={vi.fn()} onUserChange={vi.fn()} />
         </AuthProvider>,
       );
       await Promise.resolve();
@@ -167,7 +170,7 @@ describe('PostDetail posting notices', () => {
       root = createRoot(container);
       root.render(
         <AuthProvider user={null} showAuth={showAuth}>
-          <PostDetail id="post-id" user={null} logout={vi.fn()} />
+          <PostDetail id="post-id" user={null} logout={vi.fn()} onUserChange={vi.fn()} />
         </AuthProvider>,
       );
       await Promise.resolve();
@@ -203,7 +206,7 @@ describe('PostDetail reply line', () => {
       root = createRoot(container);
       root.render(
         <AuthProvider user={verifiedUser} showAuth={vi.fn()}>
-          <PostDetail id="post-id" user={verifiedUser} logout={vi.fn()} />
+          <PostDetail id="post-id" user={verifiedUser} logout={vi.fn()} onUserChange={vi.fn()} />
         </AuthProvider>,
       );
       await Promise.resolve();

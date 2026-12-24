@@ -12,7 +12,15 @@ import { graphemeCount, SOFT_LIMIT, MAX_GRAPHEMES } from '../lib/grapheme';
 // Compose box with a live grapheme counter. 140 is a soft hint (the counter
 // styling changes past it but submit stays enabled); verified users are still
 // subject to the server's 1024 ceiling and activation/cooldown checks.
-export function Compose({ user, onPosted }: { user: User; onPosted: (post: Post) => void }) {
+export function Compose({
+  user,
+  onPosted,
+  onUserChange,
+}: {
+  user: User;
+  onPosted: (post: Post) => void;
+  onUserChange: (user: User) => void;
+}) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [resendBusy, setResendBusy] = useState(false);
@@ -31,6 +39,10 @@ export function Compose({ user, onPosted }: { user: User; onPosted: (post: Post)
     setMessage(null);
     try {
       const response = await api.resendActivation();
+      if (response.emailDelivery === 'not-needed') {
+        onUserChange(response);
+        return;
+      }
       setMessage(activationDeliveryMessage(response.emailDelivery));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'could not resend activation email');

@@ -48,7 +48,11 @@ export function AuthGate({
   children,
   unauthenticated,
 }: {
-  children: (user: User | null, logout: () => void) => ReactNode;
+  children: (
+    user: User | null,
+    logout: () => void,
+    onUserChange: (user: User) => void,
+  ) => ReactNode;
   unauthenticated?: (showAuth: () => void, browse: () => void) => ReactNode;
 }) {
   const [user, setUser] = useState<User | null>(null);
@@ -114,12 +118,13 @@ export function AuthGate({
         user={user}
         emailDelivery={activationDelivery ?? 'sent'}
         logout={logout}
+        onUserChange={setUser}
       />
     );
   }
   return (
     <AuthProvider user={user} showAuth={openAuth}>
-      {children(user, logout)}
+      {children(user, logout, setUser)}
     </AuthProvider>
   );
 }
@@ -128,10 +133,12 @@ function ActivationPending({
   user,
   emailDelivery: registrationDelivery,
   logout,
+  onUserChange,
 }: {
   user: User;
   emailDelivery: RegisteredUser['emailDelivery'];
   logout: () => void;
+  onUserChange: (user: User) => void;
 }) {
   const [emailDelivery, setEmailDelivery] = useState(registrationDelivery);
   const [busy, setBusy] = useState(false);
@@ -144,6 +151,10 @@ function ActivationPending({
     setError(null);
     try {
       const response = await api.resendActivation();
+      if (response.emailDelivery === 'not-needed') {
+        onUserChange(response);
+        return;
+      }
       setEmailDelivery(response.emailDelivery);
       setMessage(activationDeliveryMessage(response.emailDelivery));
     } catch (err) {

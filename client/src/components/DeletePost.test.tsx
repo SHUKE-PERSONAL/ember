@@ -221,7 +221,7 @@ describe('deleting from the post page', () => {
     vi.stubGlobal('location', location);
     vi.spyOn(api, 'postDetail').mockResolvedValue(detail());
     const deletePost = vi.spyOn(api, 'deletePost').mockResolvedValue(undefined);
-    const container = await render(<PostDetail id="parent" user={user} logout={vi.fn()} />);
+    const container = await render(<PostDetail id="parent" user={user} logout={vi.fn()} onUserChange={vi.fn()} />);
 
     await act(async () => deleteButton(container, 'text of parent')!.click());
 
@@ -234,7 +234,7 @@ describe('deleting from the post page', () => {
     vi.stubGlobal('location', location);
     vi.spyOn(api, 'postDetail').mockResolvedValue(detail());
     const deletePost = vi.spyOn(api, 'deletePost').mockResolvedValue(undefined);
-    const container = await render(<PostDetail id="parent" user={user} logout={vi.fn()} />);
+    const container = await render(<PostDetail id="parent" user={user} logout={vi.fn()} onUserChange={vi.fn()} />);
 
     await act(async () => deleteButton(container, 'text of own-reply')!.click());
 

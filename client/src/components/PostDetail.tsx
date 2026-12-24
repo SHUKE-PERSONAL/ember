@@ -16,10 +16,12 @@ export function PostDetail({
   id,
   user,
   logout,
+  onUserChange,
 }: {
   id: string;
   user: User | null;
   logout: () => void;
+  onUserChange: (user: User) => void;
 }) {
   const { showAuth } = useAuth();
   const [post, setPost] = useState<Post | null>(null);
@@ -88,6 +90,10 @@ export function PostDetail({
     setResendMessage(null);
     try {
       const response = await api.resendActivation();
+      if (response.emailDelivery === 'not-needed') {
+        onUserChange(response);
+        return;
+      }
       setResendMessage(activationDeliveryMessage(response.emailDelivery));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'could not resend activation email');

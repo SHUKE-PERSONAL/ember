@@ -420,6 +420,17 @@ describe('registration whose activation mail fails', () => {
     expect(resend).toHaveBeenCalledTimes(3);
   });
 
+  it('opens the app when a resend finds the email already verified', async () => {
+    mockMe().mockResolvedValueOnce(unverified);
+    vi.spyOn(api, 'resendActivation').mockResolvedValue({ ...user, emailDelivery: 'not-needed' });
+
+    await registerWith(mailFailure());
+    expect(container.querySelector('h2')?.textContent).toBe('Check your email');
+
+    await click('Resend activation email');
+    expect(container.textContent).toBe('app');
+  });
+
   it('keeps the form and points to login when the account cannot be loaded', async () => {
     const me = mockMe().mockRejectedValueOnce(new Error('network down'));
 
