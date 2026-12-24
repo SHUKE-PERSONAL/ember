@@ -131,7 +131,15 @@ export function Settings({ user, logout }: { user: User; logout: () => void }) {
     }
 
     const body: CreateApiKeyInput = { name };
-    if (apiKeyExpiresAt) body.expiresAt = apiKeyExpiresAt;
+    if (apiKeyExpiresAt) {
+      // The picked value has no time zone; Date reads it in the browser's own.
+      const expiresAt = new Date(apiKeyExpiresAt);
+      if (Number.isNaN(expiresAt.getTime())) {
+        setApiKeyError('Expiry date is not valid.');
+        return;
+      }
+      body.expiresAt = expiresAt.toISOString();
+    }
 
     setApiKeyBusy(true);
     try {
