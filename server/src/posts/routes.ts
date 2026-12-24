@@ -210,6 +210,13 @@ postsRouter.get('/topics/:tag/posts', asyncHandler(async (req: Request, res: Res
   });
 }));
 
+// Prisma passes `contains` to LIKE unescaped, so "%", "_" and "\" in the value
+// would act as pattern syntax.
+const containsLiterally = (value: string) => ({
+  contains: value.replace(/[\\%_]/g, '\\$&'),
+  mode: 'insensitive',
+} as const);
+
 postsRouter.get('/search', asyncHandler(async (req: Request, res: Response) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (!query) return res.json({ posts: [], users: [], nextCursor: null });
@@ -217,14 +224,18 @@ postsRouter.get('/search', asyncHandler(async (req: Request, res: Response) => {
   if (!pageRequest) return;
   const { limit, after } = pageRequest;
   const viewerId = req.userId ?? null;
+  const matchesQuery = containsLiterally(query);
+  // Handles are shown with an "@" that is not part of them.
+  const peopleQuery = query.replace(/^@/, '');
+  const matchesPeopleQuery = containsLiterally(peopleQuery);
 
   const [rows, users] = await Promise.all([
     prisma.post.findMany({
       where: {
         OR: [
-          { text: { contains: query, mode: 'insensitive' } },
-          { author: { handle: { contains: query, mode: 'insensitive' } } },
-          { author: { displayName: { contains: query, mode: 'insensitive' } } },
+          { text: matchesQuery },
+          { author: { handle: matchesQuery } },
+          { author: { displayName: matchesQuery } },
         ],
         AND: after,
       },
@@ -232,17 +243,18 @@ postsRouter.get('/search', asyncHandler(async (req: Request, res: Response) => {
       take: limit + 1,
       select: postSelect(viewerId),
     }),
-    prisma.user.findMany({
+    // An empty value would match everyone.
+    peopleQuery ? prisma.user.findMany({
       where: {
         OR: [
-          { handle: { contains: query, mode: 'insensitive' } },
-          { displayName: { contains: query, mode: 'insensitive' } },
+          { handle: matchesPeopleQuery },
+          { displayName: matchesPeopleQuery },
         ],
       },
       orderBy: [{ handle: 'asc' }],
       take: MAX_USER_RESULTS,
       select: publicAuthor,
-    }),
+    }) : [],
   ]);
 
   const page = paginateRows(rows, limit);
