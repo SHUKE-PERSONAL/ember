@@ -2,8 +2,8 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, type Post, type Profile, type User } from './api';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api, ApiError, type MessageConversation, type MessageList, type Post, type Profile, type User } from './api';
 import App from './App';
 import { WELCOME_TRANSITION_DELAY_MS } from './components/WelcomeScreen';
 
@@ -42,8 +42,24 @@ const publicProfile: Profile = {
   isFollowing: false,
 };
 
+const conversation = (id: string, unreadCount: number): MessageConversation => ({
+  participant: { id, handle: id, displayName: id },
+  lastMessage: {
+    id: `message-${id}`,
+    senderId: id,
+    recipientId: user.id,
+    createdAt: '2026-08-22T00:00:00.000Z',
+    readAt: null,
+  },
+  unreadCount,
+});
+
 describe('activation route', () => {
   let root: Root | undefined;
+
+  beforeEach(() => {
+    vi.spyOn(api, 'messages').mockResolvedValue({ conversations: [] });
+  });
 
   afterEach(() => {
     act(() => root?.unmount());
@@ -415,6 +431,108 @@ describe('activation route', () => {
     });
     await compose('From Everyone');
     expect(texts()).toEqual(['From Everyone', 'A public post']);
+  });
+
+  const renderHome = async () => {
+    vi.spyOn(api, 'timeline').mockResolvedValue({ posts: [publicPost], nextCursor: null });
+    const container = document.createElement('div');
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<App />);
+    });
+    return container;
+  };
+  const messagesLink = (container: HTMLElement) =>
+    container.querySelector('.topbar a[href="/messages"]')?.textContent;
+
+  it('shows the total unread count in the home page Messages link', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(user);
+    const messages = vi.spyOn(api, 'messages').mockResolvedValue({
+      conversations: [conversation('ada', 2), conversation('grace', 1)],
+    });
+
+    const container = await renderHome();
+
+    expect(messagesLink(container)).toBe('Messages (3)');
+    expect(messages).toHaveBeenCalledOnce();
+  });
+
+  it('shows a plain Messages link while loading and with nothing unread', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(user);
+    let resolve!: (list: MessageList) => void;
+    const messages = vi.spyOn(api, 'messages')
+      .mockReturnValue(new Promise((done) => { resolve = done; }));
+
+    const container = await renderHome();
+    expect(messages).toHaveBeenCalledOnce();
+    expect(messagesLink(container)).toBe('Messages');
+
+    await act(async () => resolve({ conversations: [conversation('ada', 0)] }));
+    expect(messagesLink(container)).toBe('Messages');
+  });
+
+  it('keeps the home page working when the unread count fails to load', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(user);
+    vi.spyOn(api, 'messages').mockRejectedValue(new ApiError(500, 'internal error'));
+    const createPost = vi.spyOn(api, 'createPost')
+      .mockResolvedValue({ ...publicPost, id: 'new-post', text: 'Still posting' });
+
+    const container = await renderHome();
+    expect(messagesLink(container)).toBe('Messages');
+    expect(container.querySelector('.error')).toBeNull();
+
+    await act(async () => {
+      const textarea = container.querySelector<HTMLTextAreaElement>('.compose textarea')!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+        .call(textarea, 'Still posting');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      container.querySelector('form.compose')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(createPost).toHaveBeenCalledOnce();
+    expect([...container.querySelectorAll('.post .body')].map((el) => el.textContent))
+      .toEqual(['Still posting', 'A public post']);
+  });
+
+  it('does not load messages for a visitor on the home page', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(api, 'me').mockRejectedValue(new Error('not authenticated'));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: async () => Uint8Array.of(0x48).buffer,
+    }));
+
+    const container = await renderHome();
+    await act(async () => {
+      vi.advanceTimersByTime(WELCOME_TRANSITION_DELAY_MS);
+    });
+
+    expect(messagesLink(container)).toBe('Messages');
+    expect(api.messages).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a loaded count', false],
+    ['a count that arrives late', true],
+  ])('drops %s after logging out', async (_case, late) => {
+    vi.spyOn(api, 'me').mockResolvedValue(user);
+    vi.spyOn(api, 'logout').mockResolvedValue(undefined);
+    let resolve!: (list: MessageList) => void;
+    vi.spyOn(api, 'messages').mockReturnValue(new Promise((done) => { resolve = done; }));
+    const load = () => act(async () => resolve({ conversations: [conversation('ada', 2)] }));
+
+    const container = await renderHome();
+    if (!late) {
+      await load();
+      expect(messagesLink(container)).toBe('Messages (2)');
+    }
+    await clickButton(container, 'Log out');
+    if (late) await load();
+
+    expect(container.querySelector('.topbar')?.textContent).toContain('Log in');
+    expect(messagesLink(container)).toBe('Messages');
   });
 
   it('sends anonymous visitors on the settings route to auth without showing controls', async () => {
