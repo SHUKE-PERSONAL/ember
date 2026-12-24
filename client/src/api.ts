@@ -225,6 +225,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   me: () => request<User>('/api/me'),
+  updateMe: (body: { displayName?: string; bio?: string }) =>
+    request<User>('/api/me', { method: 'PATCH', body: JSON.stringify(body) }),
   register: (body: { handle: string; displayName?: string; email: string; password: string }) =>
     request<ActivationEmailResponse>('/api/auth/register', {
       method: 'POST',

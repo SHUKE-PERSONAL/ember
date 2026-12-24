@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../db.js';
 import { hashPassword, verifyPassword } from './password.js';
 import { asyncHandler } from '../util/asyncHandler.js';
+import { graphemeCount } from '../util/grapheme.js';
 import { publicUser } from './publicUser.js';
 import { requireApiKeyWhenPresented } from './apiKey.js';
 import type { AuthLimits } from './rateLimit.js';
@@ -25,6 +26,8 @@ export const authRouter = Router();
 
 const RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_HANDLE_LENGTH = 30;
+const MAX_DISPLAY_NAME_LENGTH = 50;
+const MAX_BIO_LENGTH = 160;
 const resendAtByUser = new Map<string, number>();
 
 function authLimits(req: Request): AuthLimits {
@@ -54,6 +57,17 @@ function isNonEmptyString(v: unknown): v is string {
 // every email keeps a login identifier from matching both columns.
 function isValidHandle(handle: string) {
   return VALID_TOKEN_VALUE.test(handle) && [...handle].length <= MAX_HANDLE_LENGTH;
+}
+
+// Expects trimmed values, which are what gets stored.
+function profileLengthError(displayName: string, bio: string) {
+  if (graphemeCount(displayName) > MAX_DISPLAY_NAME_LENGTH) {
+    return `displayName must be at most ${MAX_DISPLAY_NAME_LENGTH} characters`;
+  }
+  if (graphemeCount(bio) > MAX_BIO_LENGTH) {
+    return `bio must be at most ${MAX_BIO_LENGTH} characters`;
+  }
+  return null;
 }
 
 function appLink(path: string, token: string) {
@@ -138,15 +152,19 @@ authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Respons
   if (!email.includes('@')) {
     return res.status(400).json({ error: 'email must contain "@"' });
   }
+  const trimmedName = typeof displayName === 'string' ? displayName.trim() : '';
+  const trimmedBio = typeof bio === 'string' ? bio.trim() : '';
+  const lengthError = profileLengthError(trimmedName, trimmedBio);
+  if (lengthError) return res.status(400).json({ error: lengthError });
 
   try {
     const user = await prisma.user.create({
       data: {
         handle,
-        displayName: isNonEmptyString(displayName) ? displayName : handle,
+        displayName: trimmedName || handle,
         email,
         passwordHash: await hashPassword(password),
-        bio: isNonEmptyString(bio) ? bio : null,
+        bio: trimmedBio || null,
       },
       select: publicUser,
     });
@@ -540,5 +558,38 @@ authRouter.get('/me', asyncHandler(async (req: Request, res: Response) => {
     req.session.destroy(() => {});
     return res.status(401).json({ error: 'not authenticated' });
   }
+  return res.json(user);
+}));
+
+// Session only: an API key cannot edit the profile.
+authRouter.patch('/me', requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const { displayName, bio } = req.body ?? {};
+  if (displayName !== undefined && typeof displayName !== 'string') {
+    return res.status(400).json({ error: 'displayName must be a string' });
+  }
+  if (bio !== undefined && bio !== null && typeof bio !== 'string') {
+    return res.status(400).json({ error: 'bio must be a string or null' });
+  }
+  const trimmedName = displayName?.trim();
+  const trimmedBio = bio?.trim();
+  const lengthError = profileLengthError(trimmedName ?? '', trimmedBio ?? '');
+  if (lengthError) return res.status(400).json({ error: lengthError });
+
+  const userId = req.session.userId!;
+  const current = await prisma.user.findUnique({ where: { id: userId }, select: { handle: true } });
+  if (!current) {
+    req.session.destroy(() => {});
+    return res.status(401).json({ error: 'not authenticated' });
+  }
+
+  // Prisma leaves a column alone when its value is undefined.
+  const user = await prisma.user.update({
+    where: { id: userId },
+    data: {
+      displayName: displayName === undefined ? undefined : trimmedName || current.handle,
+      bio: bio === undefined ? undefined : trimmedBio || null,
+    },
+    select: publicUser,
+  });
   return res.json(user);
 }));

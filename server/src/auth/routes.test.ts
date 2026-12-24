@@ -149,6 +149,116 @@ describe('GET /api/me', () => {
   });
 });
 
+describe('PATCH /api/me', () => {
+  const family = '👨‍👩‍👧‍👦';
+
+  async function registerEditor() {
+    const agent = request.agent(app);
+    const registration = await agent.post('/api/auth/register').send({
+      handle: 'editor',
+      displayName: 'Old Name',
+      bio: 'Old bio',
+      email: 'editor@example.com',
+      password: 'correct-horse',
+    });
+    expect(registration.status).toBe(201);
+    return { agent, id: registration.body.id as string };
+  }
+
+  it('needs a session, even with a valid API key', async () => {
+    const { agent, id } = await registerEditor();
+    const created = await agent.post('/api/apikeys').send({ name: 'profile key' });
+    expect(created.status).toBe(201);
+
+    const anonymous = await request(app).patch('/api/me').send({ displayName: 'New Name' });
+    const withKey = await request(app)
+      .patch('/api/me')
+      .set('Authorization', `Bearer ${created.body.key}`)
+      .send({ displayName: 'New Name' });
+
+    for (const response of [anonymous, withKey]) {
+      expect(response.status).toBe(401);
+      expect(response.body).toEqual({ error: 'not authenticated' });
+    }
+    expect(await prisma.user.findUniqueOrThrow({ where: { id } }))
+      .toMatchObject({ displayName: 'Old Name', bio: 'Old bio' });
+  });
+
+  it('returns 401 when the account of the session no longer exists', async () => {
+    const { agent, id } = await registerEditor();
+    await prisma.emailVerification.deleteMany({ where: { userId: id } });
+    await prisma.user.delete({ where: { id } });
+
+    const response = await agent.patch('/api/me').send({ displayName: 'New Name' });
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({ error: 'not authenticated' });
+  });
+
+  it('updates only the caller and shows the new values on the profile and existing posts', async () => {
+    const { agent, id } = await registerEditor();
+    const other = await prisma.user.create({
+      data: {
+        handle: 'bystander',
+        displayName: 'Bystander',
+        bio: 'Unrelated',
+        email: 'bystander@example.com',
+        passwordHash: 'unused',
+      },
+    });
+    const post = await prisma.post.create({ data: { text: 'written before', authorId: id } });
+
+    const response = await agent.patch('/api/me').send({ displayName: ' New Name ', bio: '\nNew bio ' });
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ id, displayName: 'New Name', bio: 'New bio' });
+    expect(response.body).toEqual((await agent.get('/api/me')).body);
+    expect(response.body).not.toHaveProperty('passwordHash');
+
+    const profile = await request(app).get('/api/users/editor');
+    expect(profile.body).toMatchObject({ displayName: 'New Name', bio: 'New bio' });
+    const detail = await request(app).get(`/api/posts/${post.id}`);
+    expect(detail.body.post.author).toEqual({ id, handle: 'editor', displayName: 'New Name' });
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: other.id } })).toEqual(other);
+  });
+
+  it.each([
+    [{ displayName: 'New Name' }, { displayName: 'New Name', bio: 'Old bio' }],
+    [{ bio: 'New bio' }, { displayName: 'Old Name', bio: 'New bio' }],
+    [{}, { displayName: 'Old Name', bio: 'Old bio' }],
+    [{ displayName: '  ' }, { displayName: 'editor', bio: 'Old bio' }],
+    [{ bio: ' \n ' }, { displayName: 'Old Name', bio: null }],
+    [{ bio: null }, { displayName: 'Old Name', bio: null }],
+    // The limits count what a reader sees as one character, after trimming.
+    [
+      { displayName: ` ${family.repeat(50)} `, bio: ` ${family.repeat(160)} ` },
+      { displayName: family.repeat(50), bio: family.repeat(160) },
+    ],
+  ])('stores %j as %j', async (body, stored) => {
+    const { agent, id } = await registerEditor();
+
+    const response = await agent.patch('/api/me').send(body);
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject(stored);
+    expect(await prisma.user.findUniqueOrThrow({ where: { id } })).toMatchObject(stored);
+  });
+
+  it.each([
+    [{ displayName: 'n'.repeat(51), bio: 'New bio' }, 'displayName must be at most 50 characters'],
+    [{ displayName: 'New Name', bio: 'b'.repeat(161) }, 'bio must be at most 160 characters'],
+    [{ displayName: 7, bio: 'New bio' }, 'displayName must be a string'],
+    [{ displayName: null }, 'displayName must be a string'],
+    [{ displayName: 'New Name', bio: 7 }, 'bio must be a string or null'],
+    [{ bio: ['New bio'] }, 'bio must be a string or null'],
+  ])('rejects %j without changing anything', async (body, error) => {
+    const { agent, id } = await registerEditor();
+
+    const response = await agent.patch('/api/me').send(body);
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error });
+    expect(await prisma.user.findUniqueOrThrow({ where: { id } }))
+      .toMatchObject({ displayName: 'Old Name', bio: 'Old bio' });
+  });
+});
+
 describe('POST /api/auth/login', () => {
   it('authenticates with either the registered email or handle', async () => {
     const registration = await request(app).post('/api/auth/register').send({
@@ -279,6 +389,35 @@ describe('POST /api/auth/register', () => {
     expect(response.status).toBe(201);
     expect(response.body).toMatchObject({ handle: stored, displayName: stored });
     expect(await prisma.user.count({ where: { handle: stored } })).toBe(1);
+  });
+
+  it.each([
+    [{ displayName: 'n'.repeat(51) }, 'displayName must be at most 50 characters'],
+    [{ bio: 'b'.repeat(161) }, 'bio must be at most 160 characters'],
+  ])('rejects the over-length %j without creating a user', async (fields, error) => {
+    const response = await request(app).post('/api/auth/register').send({
+      handle: 'too-long',
+      email: 'too-long@example.com',
+      password: 'correct-horse',
+      ...fields,
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error });
+    expect(await prisma.user.count()).toBe(0);
+  });
+
+  it('trims the display name and bio before counting and storing them', async () => {
+    const response = await request(app).post('/api/auth/register').send({
+      handle: 'padded',
+      displayName: ` ${'n'.repeat(50)} `,
+      bio: ` ${'b'.repeat(160)} `,
+      email: 'padded@example.com',
+      password: 'correct-horse',
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({ displayName: 'n'.repeat(50), bio: 'b'.repeat(160) });
   });
 
   it('rejects an email without an @ so it cannot shadow a handle at login', async () => {

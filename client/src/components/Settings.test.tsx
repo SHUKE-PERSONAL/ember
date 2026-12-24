@@ -3,10 +3,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, type ApiKeyList } from '../api';
+import { ApiError, api, type ApiKeyList, type User } from '../api';
 import { Settings } from './Settings';
 
-const user = {
+const user: User = {
   id: 'user-id',
   handle: 'settings-user',
   displayName: 'Settings User',
@@ -16,8 +16,8 @@ const user = {
   createdAt: '2026-08-22T00:00:00.000Z',
 };
 
-function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set;
   setter?.call(input, value);
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
@@ -32,13 +32,16 @@ describe('Settings', () => {
     vi.unstubAllEnvs();
   });
 
-  function renderSettings(apiKeys: Promise<ApiKeyList> = Promise.resolve({ apiKeys: [] })) {
+  function renderSettings(
+    apiKeys: Promise<ApiKeyList> = Promise.resolve({ apiKeys: [] }),
+    settingsUser: User = user,
+  ) {
     const container = document.createElement('div');
     document.body.append(container);
     vi.spyOn(api, 'apiKeys').mockReturnValue(apiKeys);
     act(() => {
       root = createRoot(container);
-      root.render(<Settings user={user} logout={vi.fn()} />);
+      root.render(<Settings user={settingsUser} logout={vi.fn()} />);
     });
     return container;
   }
@@ -96,6 +99,79 @@ describe('Settings', () => {
 
     expect(container.textContent).toContain('invalid current password');
     expect(container.querySelector('form.settings-form')).not.toBeNull();
+    container.remove();
+  });
+
+  function profileFields(container: HTMLElement) {
+    const name = container.querySelector('#display-name') as HTMLInputElement;
+    const bio = container.querySelector('#bio') as HTMLTextAreaElement;
+    return { name, bio, form: name.form! };
+  }
+
+  it('shows the current name and bio, and the stored values after saving', async () => {
+    const current = { ...user, bio: 'Old bio' };
+    const updateMe = vi.spyOn(api, 'updateMe')
+      .mockResolvedValue({ ...current, displayName: 'New Name', bio: 'New bio' });
+    const container = renderSettings(undefined, current);
+    const { name, bio, form } = profileFields(container);
+    expect(name.value).toBe('Settings User');
+    expect(bio.value).toBe('Old bio');
+
+    await act(async () => {
+      setInputValue(name, '  New Name ');
+      setInputValue(bio, 'New bio\n');
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateMe).toHaveBeenCalledWith({ displayName: '  New Name ', bio: 'New bio\n' });
+    expect(form.querySelector('[role="status"]')?.textContent).toBe('Profile saved.');
+    expect(name.value).toBe('New Name');
+    expect(bio.value).toBe('New bio');
+    container.remove();
+  });
+
+  it('sends only the edited field, compared with the last saved values', async () => {
+    const longName = 'x'.repeat(80);
+    const current = { ...user, displayName: longName };
+    const updateMe = vi.spyOn(api, 'updateMe')
+      .mockResolvedValueOnce({ ...current, bio: 'First' })
+      .mockResolvedValueOnce({ ...current, bio: null });
+    const container = renderSettings(undefined, current);
+    const { bio, form } = profileFields(container);
+
+    for (const value of ['First', '']) {
+      await act(async () => setInputValue(bio, value));
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+    }
+
+    expect(updateMe.mock.calls).toEqual([[{ bio: 'First' }], [{ bio: '' }]]);
+    expect(bio.value).toBe('');
+    container.remove();
+  });
+
+  it('keeps the typed profile text and shows the error when saving fails', async () => {
+    const error = 'displayName must be at most 50 characters';
+    vi.spyOn(api, 'updateMe').mockRejectedValue(new ApiError(400, error));
+    const container = renderSettings();
+    const { name, bio, form } = profileFields(container);
+    const typedName = 'n'.repeat(51);
+
+    await act(async () => {
+      setInputValue(name, typedName);
+      setInputValue(bio, 'Typed bio');
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(form.querySelector('[role="alert"]')?.textContent).toBe(error);
+    expect(form.querySelector('[role="status"]')).toBeNull();
+    expect(name.value).toBe(typedName);
+    expect(bio.value).toBe('Typed bio');
     container.remove();
   });
 
