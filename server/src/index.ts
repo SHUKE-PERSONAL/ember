@@ -4,6 +4,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import session from 'express-session';
 import { authRouter } from './auth/routes.js';
 import { apiKeysRouter } from './auth/apiKeys.js';
+import { createAuthLimits } from './auth/rateLimit.js';
 import { assertMessageEncryptionKey } from './messages/crypto.js';
 import { messagesRouter } from './messages/routes.js';
 import { postsRouter } from './posts/routes.js';
@@ -13,6 +14,7 @@ import { usersRouter } from './users/routes.js';
 // drive it in-process with supertest. index.ts's tail composes this and listens.
 export function createApp() {
   const app = express();
+  app.locals.authLimits = createAuthLimits();
 
   // The production app sits behind nginx/Cloudflare. Trust the single local
   // proxy so express-session can recognize the browser's HTTPS scheme and set

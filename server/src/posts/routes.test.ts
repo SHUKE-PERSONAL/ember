@@ -1,9 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect } from 'vitest';
 import request from 'supertest';
 import { prisma } from '../db.js';
 import { createApp } from '../index.js';
 
-const app = createApp();
+// A fresh app per test starts with empty registration and login limits.
+let app: ReturnType<typeof createApp>;
+beforeEach(() => {
+  app = createApp();
+});
 
 async function registerAndVerify(agent: ReturnType<typeof request.agent>, data: Record<string, string>) {
   const registration = await agent.post('/api/auth/register').send(data);

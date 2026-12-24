@@ -179,6 +179,25 @@ export class ApiError extends Error {
   }
 }
 
+export function getRetryAfterSeconds(body: unknown) {
+  if (typeof body !== 'object' || body === null) return null;
+  const value = (body as { retryAfterSeconds?: unknown }).retryAfterSeconds;
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function waitTime(seconds: number) {
+  const [count, unit] = seconds < 60 ? [seconds, 'second'] : [Math.ceil(seconds / 60), 'minute'];
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+export function errorMessage(error: unknown, fallback: string) {
+  if (!(error instanceof ApiError)) return fallback;
+  const retryAfterSeconds = error.status === 429 ? getRetryAfterSeconds(error.body) : null;
+  return retryAfterSeconds === null
+    ? error.message
+    : `Too many requests. Try again in ${waitTime(retryAfterSeconds)}.`;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: 'include',

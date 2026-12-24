@@ -160,6 +160,26 @@ describe('Settings', () => {
     container.remove();
   });
 
+  it('shows how long to wait when email changes are limited', async () => {
+    vi.spyOn(api, 'changeEmail').mockRejectedValue(
+      new ApiError(429, 'too many email changes', { retryAfterSeconds: 45 }),
+    );
+    const container = renderSettings();
+    const form = container.querySelector('form.email-change-form');
+
+    await act(async () => {
+      setInputValue(container.querySelector('#email-current-password') as HTMLInputElement, 'old-pass');
+      setInputValue(container.querySelector('#new-email') as HTMLInputElement, 'new@example.com');
+      setInputValue(container.querySelector('#confirm-email') as HTMLInputElement, 'new@example.com');
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain('Too many requests. Try again in 45 seconds.');
+    expect(container.querySelector('form.email-change-form')).not.toBeNull();
+    container.remove();
+  });
+
   it('loads API-key metadata without rendering legacy scopes', async () => {
     const apiKeys = Promise.resolve({
       apiKeys: [{
