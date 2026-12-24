@@ -175,11 +175,11 @@ done
 - `POST /api/users/:handle/follow` / `DELETE /api/users/:handle/follow` → follow or unfollow a user
 - `GET /api/topics/:tag/posts` → cursor-paginated posts containing a topic tag, newest first
 - `GET /api/search?q=` → matching posts and users for a search query
-- `GET /api/posts/:id` → a post and its direct replies
+- `GET /api/posts/:id` → a post and its direct replies; a repost id returns the original post and its replies
 - `POST /api/posts` → create a session-authenticated post (requires email activation and observes the posting cooldown), or send `{ "text": "note content", "source": "happynotes", "externalId": "12345" }` with `Authorization: Bearer <key>` for an external integration; the source/externalId pair is idempotent
-- `POST /api/posts/:id/reply` → create a reply (requires email activation and observes the posting cooldown)
-- `POST /api/posts/:id/like` / `DELETE /api/posts/:id/like` → like or unlike a post
-- `POST /api/posts/:id/repost` / `DELETE /api/posts/:id/repost` → repost or unrepost a post; creating a repost requires email activation and observes the posting cooldown
+- `POST /api/posts/:id/reply` → create a reply (requires email activation and observes the posting cooldown); a repost id replies to the original post
+- `POST /api/posts/:id/like` / `DELETE /api/posts/:id/like` → like or unlike a post; a repost id acts on the original post
+- `POST /api/posts/:id/repost` / `DELETE /api/posts/:id/repost` → repost or unrepost a post; creating a repost requires email activation and observes the posting cooldown; a repost id acts on the original post
 - `GET /api/messages` → conversation summaries with participant, last-message metadata, and unread count
 - `GET /api/messages/:handle` → the authenticated user's decrypted thread with another user
 - `POST /api/messages/:handle` → send an encrypted message to another user by handle (`{ "text": "..." }`)
