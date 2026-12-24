@@ -298,6 +298,43 @@ describe('activation route', () => {
     container.remove();
   });
 
+  it('puts a new post at the top of whichever view is open', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(user);
+    vi.spyOn(api, 'timeline').mockResolvedValue({
+      posts: [{ ...publicPost, id: 'followed', text: 'A followed post' }],
+      nextCursor: null,
+    });
+    vi.spyOn(api, 'everyoneTimeline').mockResolvedValue({ posts: [publicPost], nextCursor: null });
+    vi.spyOn(api, 'createPost').mockImplementation(async (text) => ({ ...publicPost, id: text, text }));
+    const container = document.createElement('div');
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<App />);
+    });
+    const compose = async (text: string) => {
+      const textarea = container.querySelector<HTMLTextAreaElement>('.compose textarea')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      await act(async () => {
+        setter.call(textarea, text);
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => {
+        container.querySelector('form.compose')!
+          .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+    };
+    const texts = () => [...container.querySelectorAll('.post .body')].map((el) => el.textContent);
+
+    await compose('From Following');
+    expect(texts()).toEqual(['From Following', 'A followed post']);
+
+    await act(async () => {
+      [...container.querySelectorAll('button')].find((el) => el.textContent === 'Everyone')!.click();
+    });
+    await compose('From Everyone');
+    expect(texts()).toEqual(['From Everyone', 'A public post']);
+  });
+
   it('sends anonymous visitors on the settings route to auth without showing controls', async () => {
     window.history.replaceState({}, '', '/settings');
     vi.spyOn(api, 'me').mockRejectedValue(new Error('not authenticated'));
