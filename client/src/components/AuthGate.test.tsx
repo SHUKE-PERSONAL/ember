@@ -307,4 +307,49 @@ describe('AuthForm', () => {
     expect(container.querySelector('form.auth')).toBeNull();
     container.remove();
   });
+
+  it.each([
+    ['not authenticated', 'public shell'],
+    ['invalid current password', 'signed in'],
+  ])('after a 401 "%s" shows: %s', async (error, shown) => {
+    vi.spyOn(api, 'me').mockResolvedValue(user);
+    const logout = vi.spyOn(api, 'logout');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error }), { status: 401 }),
+    );
+    const container = document.createElement('div');
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <AuthGate unauthenticated={() => <p>welcome</p>}>
+          {(currentUser) => <p>{currentUser ? 'signed in' : 'public shell'}</p>}
+        </AuthGate>,
+      );
+    });
+    expect(container.textContent).toBe('signed in');
+
+    await act(async () => {
+      await expect(api.like('post-id')).rejects.toMatchObject({ status: 401, message: error });
+    });
+
+    expect(container.textContent).toBe(shown);
+    expect(logout).not.toHaveBeenCalled();
+  });
+
+  it('shows the welcome screen when the first request finds no session', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'not authenticated' }), { status: 401 }),
+    );
+    const container = document.createElement('div');
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <AuthGate unauthenticated={() => <p>welcome</p>}>{() => <p>public shell</p>}</AuthGate>,
+      );
+    });
+
+    await vi.waitFor(() => expect(container.textContent).toBe('welcome'));
+  });
 });

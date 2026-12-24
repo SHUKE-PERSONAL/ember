@@ -5,6 +5,7 @@ import session from 'express-session';
 import { authRouter } from './auth/routes.js';
 import { apiKeysRouter } from './auth/apiKeys.js';
 import { createAuthLimits } from './auth/rateLimit.js';
+import { loadSessionUser } from './auth/sessionUser.js';
 import { assertMessageEncryptionKey } from './messages/crypto.js';
 import { messagesRouter } from './messages/routes.js';
 import { postsRouter } from './posts/routes.js';
@@ -49,6 +50,7 @@ export function createApp() {
     res.json({ status: 'ok' });
   });
 
+  app.use('/api', loadSessionUser);
   app.use('/api', authRouter);
   app.use('/api', apiKeysRouter);
   // postsRouter must run before the other globally session-gated routers so

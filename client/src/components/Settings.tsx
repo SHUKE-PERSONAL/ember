@@ -253,6 +253,9 @@ export function Settings({ user, logout }: { user: User; logout: () => void }) {
           onChange={(event) => setConfirmation(event.target.value)}
           autoComplete="new-password"
         />
+        <p className="muted">
+          Changing your password signs out your other devices. API keys keep working; revoke them separately below.
+        </p>
         {message && <p className="muted" role="status">{message}</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <button type="submit" disabled={busy}>

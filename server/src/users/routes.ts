@@ -75,7 +75,7 @@ usersRouter.get('/users/:handle/posts', asyncHandler(async (req: Request, res: R
     where: { authorId: user.id, AND: after },
     orderBy: newestFirst,
     take: limit + 1,
-    select: postSelect(req.session.userId ?? null),
+    select: postSelect(req.userId ?? null),
   });
 
   const page = paginateRows(rows, limit);
@@ -83,52 +83,52 @@ usersRouter.get('/users/:handle/posts', asyncHandler(async (req: Request, res: R
 }));
 
 usersRouter.get('/users/:handle', asyncHandler(async (req: Request, res: Response) => {
-  const profile = await requireProfile(req.params.handle, req.session.userId ?? null, res);
+  const profile = await requireProfile(req.params.handle, req.userId ?? null, res);
   if (!profile) return;
   return res.json(profile);
 }));
 
 usersRouter.post('/users/:handle/follow', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  const profile = await requireProfile(req.params.handle, req.session.userId!, res);
+  const profile = await requireProfile(req.params.handle, req.userId!, res);
   if (!profile) return;
 
-  if (profile.id === req.session.userId) {
+  if (profile.id === req.userId) {
     return res.status(400).json({ error: 'you cannot follow yourself' });
   }
 
   await prisma.follow.upsert({
     where: {
       followerId_followingId: {
-        followerId: req.session.userId!,
+        followerId: req.userId!,
         followingId: profile.id,
       },
     },
     create: {
-      followerId: req.session.userId!,
+      followerId: req.userId!,
       followingId: profile.id,
     },
     update: {},
   });
 
-  const updated = await getProfile(req.params.handle, req.session.userId!);
+  const updated = await getProfile(req.params.handle, req.userId!);
   return res.json(updated);
 }));
 
 usersRouter.delete('/users/:handle/follow', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  const profile = await requireProfile(req.params.handle, req.session.userId!, res);
+  const profile = await requireProfile(req.params.handle, req.userId!, res);
   if (!profile) return;
 
-  if (profile.id === req.session.userId) {
+  if (profile.id === req.userId) {
     return res.status(400).json({ error: 'you cannot follow yourself' });
   }
 
   await prisma.follow.deleteMany({
     where: {
-      followerId: req.session.userId!,
+      followerId: req.userId!,
       followingId: profile.id,
     },
   });
 
-  const updated = await getProfile(req.params.handle, req.session.userId!);
+  const updated = await getProfile(req.params.handle, req.userId!);
   return res.json(updated);
 }));
