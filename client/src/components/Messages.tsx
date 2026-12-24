@@ -16,12 +16,14 @@ export function Messages({
   const [text, setText] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError(null);
+    setLoadError(null);
+    setSendError(null);
     const conversationRequest = api.messages();
     const threadRequest = handle ? loadThread(handle) : Promise.resolve(null);
     Promise.all([conversationRequest, threadRequest])
@@ -32,7 +34,7 @@ export function Messages({
         setParticipant(thread?.participant ?? null);
       })
       .catch((err) => {
-        if (active) setError(err instanceof ApiError ? err.message : 'could not load messages');
+        if (active) setLoadError(err instanceof ApiError ? err.message : 'could not load messages');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -47,15 +49,13 @@ export function Messages({
     event.preventDefault();
     if (!handle || !text.trim() || busy) return;
     setBusy(true);
-    setError(null);
+    setSendError(null);
     try {
       const message = await api.sendMessage(handle, text);
       setMessages((current) => [...current, message]);
       setText('');
-      const conversationList = await api.messages();
-      setConversations(conversationList.conversations);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'could not send message');
+      setSendError(err instanceof ApiError ? err.message : 'could not send message');
     } finally {
       setBusy(false);
     }
@@ -77,11 +77,11 @@ export function Messages({
       <a className="back-link" href="/">← Home</a>
       <h2 className="section-title">Messages</h2>
       {loading && <p className="muted">Loading messages…</p>}
-      {error && <p className="error">{error}</p>}
-      {!loading && !error && handle === null && (
+      {loadError && <p className="error">{loadError}</p>}
+      {!loading && !loadError && handle === null && (
         <ConversationList conversations={conversations} />
       )}
-      {!loading && !error && handle !== null && participant && (
+      {!loading && !loadError && handle !== null && participant && (
         <section aria-label={`Conversation with ${participant.handle}`}>
           <a className="back-link" href="/messages">← All conversations</a>
           <h3>@{participant.handle}</h3>
@@ -104,6 +104,7 @@ export function Messages({
               onChange={(event) => setText(event.target.value)}
               rows={3}
             />
+            {sendError && <p className="error">{sendError}</p>}
             <div className="compose-actions">
               <button type="submit" disabled={busy || text.trim().length === 0}>
                 {busy ? 'Sending…' : 'Send'}

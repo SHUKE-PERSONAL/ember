@@ -19,12 +19,14 @@ export function Search({
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError(null);
+    setLoadError(null);
+    setLoadMoreError(null);
     api.search(query)
       .then((results) => {
         if (!active) return;
@@ -33,7 +35,7 @@ export function Search({
         setNextCursor(results.nextCursor);
       })
       .catch((err) => {
-        if (active) setError(err instanceof ApiError ? err.message : 'could not search');
+        if (active) setLoadError(err instanceof ApiError ? err.message : 'could not search');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -47,12 +49,13 @@ export function Search({
   const loadMore = async () => {
     if (!nextCursor) return;
     setLoadingMore(true);
+    setLoadMoreError(null);
     try {
       const results = await api.search(query, nextCursor);
       setPosts((previous) => [...previous, ...results.posts]);
       setNextCursor(results.nextCursor);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'could not load more posts');
+      setLoadMoreError(err instanceof ApiError ? err.message : 'could not load more posts');
     } finally {
       setLoadingMore(false);
     }
@@ -101,11 +104,11 @@ export function Search({
       </form>
       {query && <h2 className="section-title">Results for “{query}”</h2>}
       {loading && <p className="muted">Searching…</p>}
-      {error && <p className="error">{error}</p>}
-      {!loading && !error && !hasResults && (
+      {loadError && <p className="error">{loadError}</p>}
+      {!loading && !loadError && !hasResults && (
         <p className="muted empty">No results found.</p>
       )}
-      {!loading && !error && userResults.length > 0 && (
+      {!loading && !loadError && userResults.length > 0 && (
         <section aria-label="Matching users">
           <h2 className="section-title">People</h2>
           <div className="search-users">
@@ -117,11 +120,12 @@ export function Search({
           </div>
         </section>
       )}
-      {!loading && !error && posts.length > 0 && (
+      {!loading && !loadError && posts.length > 0 && (
         <section aria-label="Matching posts">
           <h2 className="section-title">Posts</h2>
           <div className="timeline">
             {posts.map((post) => <PostItem key={post.id} post={post} />)}
+            {loadMoreError && <p className="error">{loadMoreError}</p>}
             {nextCursor && (
               <button type="button" className="load-more" onClick={loadMore} disabled={loadingMore}>
                 {loadingMore ? 'Loading…' : 'Load more'}
