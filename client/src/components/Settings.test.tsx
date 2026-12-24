@@ -29,6 +29,7 @@ describe('Settings', () => {
     act(() => root?.unmount());
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   function renderSettings(apiKeys: Promise<ApiKeyList> = Promise.resolve({ apiKeys: [] })) {
@@ -253,6 +254,56 @@ describe('Settings', () => {
     act(() => dismiss?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(container.querySelector('.api-key-secret-value')).toBeNull();
     expect(container.textContent).not.toContain('emb_one-time-secret');
+    container.remove();
+  });
+
+  it('sends the picked expiry as UTC, read in the time zone of the user', async () => {
+    vi.stubEnv('TZ', 'Pacific/Auckland');
+    const createApiKey = vi.spyOn(api, 'createApiKey').mockResolvedValue({
+      id: 'created-key',
+      name: 'Agent sync',
+      scopes: '',
+      expiresAt: '2026-12-30T21:00:00.000Z',
+      lastUsedAt: null,
+      createdAt: '2026-08-22T00:00:00.000Z',
+      key: 'emb_one-time-secret',
+    });
+    const container = renderSettings();
+
+    await act(async () => {
+      setInputValue(container.querySelector('#api-key-name') as HTMLInputElement, 'Agent sync');
+      setInputValue(container.querySelector('#api-key-expires-at') as HTMLInputElement, '2026-12-31T10:00');
+      container.querySelector('form.api-key-form')?.dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(createApiKey).toHaveBeenCalledTimes(1);
+    expect(createApiKey).toHaveBeenCalledWith({
+      name: 'Agent sync',
+      expiresAt: '2026-12-30T21:00:00.000Z',
+    });
+    container.remove();
+  });
+
+  it('rejects an expiry that is not a valid date before calling the API', async () => {
+    const createApiKey = vi.spyOn(api, 'createApiKey');
+    const container = renderSettings();
+    // Browsers accept years over four digits here, but happy-dom's setter blanks them.
+    const expiresAt = container.querySelector('#api-key-expires-at') as HTMLInputElement;
+    Object.defineProperty(expiresAt, 'value', { writable: true, value: '20266-12-31T10:00' });
+
+    await act(async () => {
+      expiresAt.dispatchEvent(new Event('input', { bubbles: true }));
+      setInputValue(container.querySelector('#api-key-name') as HTMLInputElement, 'Agent sync');
+      container.querySelector('form.api-key-form')?.dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }),
+      );
+    });
+
+    expect(createApiKey).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Expiry date is not valid.');
     container.remove();
   });
 
