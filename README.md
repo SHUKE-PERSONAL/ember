@@ -176,6 +176,7 @@ done
 - `GET /api/topics/:tag/posts` → cursor-paginated posts containing a topic tag, newest first
 - `GET /api/search?q=` → matching posts and users for a search query
 - `GET /api/posts/:id` → a post and its direct replies; a repost id returns the original post and its replies
+- `DELETE /api/posts/:id` → permanently delete your own post or reply, with its likes, every repost of it, and those reposts' likes; returns `204 No Content`. Replies by others stay as standalone posts (`replyToId: null`). Another user's post returns 403; an unknown id or a repost id returns 404. Email activation is not required.
 - Every returned post, including the original embedded in a repost, has `replyTo`: the parent's `id` and public `author` (`id`, `handle`, `displayName`), or `null` when the post is not a reply
 - `POST /api/posts` → create a session-authenticated post (requires email activation and observes the posting cooldown), or send `{ "text": "note content", "source": "happynotes", "externalId": "12345" }` with `Authorization: Bearer <key>` for an external integration; the source/externalId pair is unique per account, and repeating it returns 409 without creating a post
 - `POST /api/posts/:id/reply` → create a reply (requires email activation and observes the posting cooldown); a repost id replies to the original post

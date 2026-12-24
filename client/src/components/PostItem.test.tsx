@@ -49,7 +49,7 @@ describe('PostItem interactions', () => {
       root = createRoot(container);
       root.render(
         <AuthProvider user={user} showAuth={vi.fn()}>
-          <PostItem post={post} />
+          <PostItem post={post} onDeleted={vi.fn()} />
         </AuthProvider>,
       );
       await Promise.resolve();
@@ -83,7 +83,7 @@ describe('PostItem interactions', () => {
       root = createRoot(container);
       root.render(
         <AuthProvider user={null} showAuth={showAuth}>
-          <PostItem post={post} />
+          <PostItem post={post} onDeleted={vi.fn()} />
         </AuthProvider>,
       );
       await Promise.resolve();
@@ -121,7 +121,7 @@ describe('PostItem reply line', () => {
       root = createRoot(container);
       root.render(
         <AuthProvider user={user} showAuth={vi.fn()}>
-          <PostItem post={item} />
+          <PostItem post={item} onDeleted={vi.fn()} />
         </AuthProvider>,
       );
     });

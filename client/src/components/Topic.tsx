@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, type Post, type User } from '../api';
+import { withoutPost } from '../lib/withoutPost';
 import { useAuth } from './AuthGate';
 import { PostItem } from './PostItem';
 
@@ -55,6 +56,8 @@ export function Topic({
     }
   };
 
+  const removePost = (id: string) => setPosts((current) => withoutPost(current, id));
+
   return (
     <main className="app">
       <header className="topbar">
@@ -80,11 +83,11 @@ export function Topic({
       <h2 className="section-title">#{tag}</h2>
       {loading && <p className="muted">Loading topic…</p>}
       {error && <p className="error">{error}</p>}
-      {!loading && !error && posts.length === 0 && (
+      {!loading && !error && posts.length === 0 && !nextCursor && (
         <p className="muted empty">No posts found for #{tag}.</p>
       )}
       <div className="timeline">
-        {posts.map((post) => <PostItem key={post.id} post={post} />)}
+        {posts.map((post) => <PostItem key={post.id} post={post} onDeleted={removePost} />)}
         {nextCursor && (
           <button type="button" className="load-more" onClick={loadMore} disabled={loadingMore}>
             {loadingMore ? 'Loading…' : 'Load more'}

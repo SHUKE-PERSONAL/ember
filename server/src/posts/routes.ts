@@ -6,12 +6,12 @@ import { requireApiKeyWhenPresented } from '../auth/apiKey.js';
 import { requireAuth } from '../auth/requireAuth.js';
 import { publicAuthor } from '../auth/publicUser.js';
 import { graphemeCount, MAX_GRAPHEMES } from '../util/grapheme.js';
+import { newestFirst, paginateRows, parsePage } from './pagination.js';
 import { normalizeTopicTag, postHasTopic } from './tokens.js';
 
 export const postsRouter = Router();
 
-const DEFAULT_LIMIT = 20;
-const MAX_LIMIT = 50;
+const MAX_USER_RESULTS = 50;
 
 // A repost is a pointer: its row embeds this narrow original shape, and all
 // interaction state belongs to the original post.
@@ -177,29 +177,6 @@ postsRouter.post('/posts', requireApiKeyWhenPresented, asyncHandler(async (req: 
   }
 }));
 
-function parseLimit(req: Request) {
-  const rawLimit = Number(req.query.limit);
-  return Number.isFinite(rawLimit)
-    ? Math.min(Math.max(Math.trunc(rawLimit), 1), MAX_LIMIT)
-    : DEFAULT_LIMIT;
-}
-
-function parseCursor(req: Request) {
-  return typeof req.query.cursor === 'string' && req.query.cursor.length > 0
-    ? req.query.cursor
-    : undefined;
-}
-
-function paginateRows<T extends { id: string }>(rows: T[], cursor: string | undefined, limit: number) {
-  const cursorIndex = cursor ? rows.findIndex((row) => row.id === cursor) : -1;
-  const start = cursorIndex >= 0 ? cursorIndex + 1 : 0;
-  const page = rows.slice(start, start + limit + 1);
-  return {
-    rows: page.slice(0, limit),
-    nextCursor: page.length > limit ? page[limit - 1].id : null,
-  };
-}
-
 postsRouter.post('/posts', requireAuth, asyncHandler(async (req: Request, res: Response) => {
   if (!(await assertPostingAllowed(req.session.userId!, res))) return;
   const text = parsePostText(req, res);
@@ -215,15 +192,17 @@ postsRouter.post('/posts', requireAuth, asyncHandler(async (req: Request, res: R
 postsRouter.get('/topics/:tag/posts', asyncHandler(async (req: Request, res: Response) => {
   const tag = normalizeTopicTag(req.params.tag);
   if (!tag) return res.status(400).json({ error: 'invalid topic' });
+  const pageRequest = parsePage(req, res);
+  if (!pageRequest) return;
   const viewerId = req.session.userId ?? null;
 
   const rows = await prisma.post.findMany({
-    where: { text: { contains: `#${tag}`, mode: 'insensitive' } },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    where: { text: { contains: `#${tag}`, mode: 'insensitive' }, AND: pageRequest.after },
+    orderBy: newestFirst,
     select: postSelect(viewerId),
   });
   const matchingRows = rows.filter((post) => postHasTopic(post.text, tag));
-  const page = paginateRows(matchingRows, parseCursor(req), parseLimit(req));
+  const page = paginateRows(matchingRows, pageRequest.limit);
 
   return res.json({
     posts: page.rows.map(serializePost),
@@ -234,10 +213,11 @@ postsRouter.get('/topics/:tag/posts', asyncHandler(async (req: Request, res: Res
 postsRouter.get('/search', asyncHandler(async (req: Request, res: Response) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (!query) return res.json({ posts: [], users: [], nextCursor: null });
+  const pageRequest = parsePage(req, res);
+  if (!pageRequest) return;
+  const { limit, after } = pageRequest;
   const viewerId = req.session.userId ?? null;
 
-  const limit = parseLimit(req);
-  const cursor = parseCursor(req);
   const [rows, users] = await Promise.all([
     prisma.post.findMany({
       where: {
@@ -246,10 +226,10 @@ postsRouter.get('/search', asyncHandler(async (req: Request, res: Response) => {
           { author: { handle: { contains: query, mode: 'insensitive' } } },
           { author: { displayName: { contains: query, mode: 'insensitive' } } },
         ],
+        AND: after,
       },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: newestFirst,
       take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       select: postSelect(viewerId),
     }),
     prisma.user.findMany({
@@ -260,14 +240,13 @@ postsRouter.get('/search', asyncHandler(async (req: Request, res: Response) => {
         ],
       },
       orderBy: [{ handle: 'asc' }],
-      take: MAX_LIMIT,
+      take: MAX_USER_RESULTS,
       select: publicAuthor,
     }),
   ]);
 
-  const posts = rows.slice(0, limit).map(serializePost);
-  const nextCursor = rows.length > limit ? posts[posts.length - 1].id : null;
-  return res.json({ posts, users, nextCursor });
+  const page = paginateRows(rows, limit);
+  return res.json({ posts: page.rows.map(serializePost), users, nextCursor: page.nextCursor });
 }));
 
 postsRouter.get('/posts/:id', asyncHandler(async (req: Request, res: Response) => {
@@ -284,6 +263,31 @@ postsRouter.get('/posts/:id', asyncHandler(async (req: Request, res: Response) =
     post: serializePost(detail),
     replies: detail.replies.map(serializePost),
   });
+}));
+
+postsRouter.delete('/posts/:id', requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const status = await prisma.$transaction(async (tx) => {
+    // The lock holds off new likes, replies and reposts of this post until the
+    // delete commits. A repost slipping in between would outlive the original
+    // as an empty post, because repostOfId is ON DELETE SET NULL.
+    await tx.$queryRaw`SELECT "id" FROM "Post" WHERE "id" = ${id} FOR UPDATE`;
+    const post = await tx.post.findUnique({
+      where: { id },
+      select: { authorId: true, repostOfId: true },
+    });
+    if (!post || post.repostOfId) return 404;
+    if (post.authorId !== req.session.userId) return 403;
+
+    await tx.like.deleteMany({ where: { post: { OR: [{ id }, { repostOfId: id }] } } });
+    await tx.post.deleteMany({ where: { repostOfId: id } });
+    await tx.post.delete({ where: { id } });
+    return 204;
+  });
+
+  if (status === 404) return res.status(404).json({ error: 'post not found' });
+  if (status === 403) return res.status(403).json({ error: 'you can only delete your own posts' });
+  return res.status(204).end();
 }));
 
 postsRouter.post('/posts/:id/reply', requireAuth, asyncHandler(async (req: Request, res: Response) => {
@@ -381,8 +385,9 @@ postsRouter.delete('/posts/:id/repost', requireAuth, asyncHandler(async (req: Re
 postsRouter.get('/timeline', asyncHandler(async (req: Request, res: Response) => {
   const userId = req.session.userId ?? null;
 
-  const limit = parseLimit(req);
-  const cursor = parseCursor(req);
+  const pageRequest = parsePage(req, res);
+  if (!pageRequest) return;
+  const { limit, after } = pageRequest;
 
   const authorIds = userId
     ? [
@@ -396,14 +401,12 @@ postsRouter.get('/timeline', asyncHandler(async (req: Request, res: Response) =>
 
   // Fetch one extra to detect whether another page exists.
   const rows = await prisma.post.findMany({
-    where: authorIds ? { authorId: { in: authorIds } } : {},
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    where: { ...(authorIds ? { authorId: { in: authorIds } } : {}), AND: after },
+    orderBy: newestFirst,
     take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     select: postSelect(userId),
   });
 
-  const posts = rows.slice(0, limit).map(serializePost);
-  const nextCursor = rows.length > limit ? posts[posts.length - 1].id : null;
-  return res.json({ posts, nextCursor });
+  const page = paginateRows(rows, limit);
+  return res.json({ posts: page.rows.map(serializePost), nextCursor: page.nextCursor });
 }));

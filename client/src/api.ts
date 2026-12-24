@@ -243,6 +243,8 @@ export const api = {
     request<Post>('/api/posts', { method: 'POST', body: JSON.stringify({ text }) }),
   postDetail: (id: string) =>
     request<PostDetail>(`/api/posts/${encodeURIComponent(id)}`),
+  deletePost: (id: string) =>
+    request<void>(`/api/posts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   reply: (id: string, text: string) =>
     request<Post>(`/api/posts/${encodeURIComponent(id)}/reply`, {
       method: 'POST',

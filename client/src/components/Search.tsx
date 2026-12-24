@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, type Author, type Post, type User } from '../api';
+import { withoutPost } from '../lib/withoutPost';
 import { useAuth } from './AuthGate';
 import { PostItem } from './PostItem';
 
@@ -67,7 +68,10 @@ export function Search({
     window.location.href = nextQuery ? `/search?q=${encodeURIComponent(nextQuery)}` : '/search';
   };
 
-  const hasResults = posts.length > 0 || userResults.length > 0;
+  const removePost = (id: string) => setPosts((current) => withoutPost(current, id));
+
+  const hasPosts = posts.length > 0 || nextCursor !== null;
+  const hasResults = hasPosts || userResults.length > 0;
 
   return (
     <main className="app">
@@ -120,11 +124,11 @@ export function Search({
           </div>
         </section>
       )}
-      {!loading && !loadError && posts.length > 0 && (
+      {!loading && !loadError && hasPosts && (
         <section aria-label="Matching posts">
           <h2 className="section-title">Posts</h2>
           <div className="timeline">
-            {posts.map((post) => <PostItem key={post.id} post={post} />)}
+            {posts.map((post) => <PostItem key={post.id} post={post} onDeleted={removePost} />)}
             {loadMoreError && <p className="error">{loadMoreError}</p>}
             {nextCursor && (
               <button type="button" className="load-more" onClick={loadMore} disabled={loadingMore}>

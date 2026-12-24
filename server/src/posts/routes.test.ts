@@ -706,3 +706,165 @@ describe('mentions, topics, and search', () => {
     expect(empty.body).toEqual({ posts: [], users: [], nextCursor: null });
   });
 });
+
+describe('DELETE /api/posts/:id', () => {
+  type Agent = ReturnType<typeof request.agent>;
+
+  async function signUp(handle: string) {
+    const agent = request.agent(app);
+    const registration = await registerAndVerify(agent, {
+      handle,
+      email: `${handle}@example.com`,
+      password: 'correct-horse',
+    });
+    return { agent, id: registration.body.id as string };
+  }
+
+  async function createPost(agent: Agent, text: string) {
+    const created = await agent.post('/api/posts').send({ text });
+    expect(created.status).toBe(201);
+    return created.body.id as string;
+  }
+
+  const snapshot = async () => ({
+    posts: await prisma.post.findMany({ orderBy: { id: 'asc' } }),
+    likes: await prisma.like.findMany({ orderBy: [{ postId: 'asc' }, { userId: 'asc' }] }),
+  });
+
+  it('rejects everyone but the author, and unknown or repost ids, without changing data', async () => {
+    const author = await signUp('delete-author');
+    const other = await signUp('delete-other');
+    const postId = await createPost(author.agent, 'still here');
+    await other.agent.post(`/api/posts/${postId}/like`);
+    const repost = await other.agent.post(`/api/posts/${postId}/repost`);
+    const repostId = repost.body.post.id as string;
+    const before = await snapshot();
+    expect(before.posts).toHaveLength(2);
+    expect(before.likes).toHaveLength(1);
+
+    expect((await request(app).delete(`/api/posts/${postId}`)).status).toBe(401);
+    expect((await other.agent.delete(`/api/posts/${postId}`)).status).toBe(403);
+    expect((await author.agent.delete('/api/posts/no-such-post')).status).toBe(404);
+    // Neither the original's author nor the reposter can delete by the repost id.
+    expect((await author.agent.delete(`/api/posts/${repostId}`)).status).toBe(404);
+    expect((await other.agent.delete(`/api/posts/${repostId}`)).status).toBe(404);
+
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('removes the post and its reposts everywhere and keeps replies by others', async () => {
+    const author = await signUp('delete-author');
+    const other = await signUp('delete-other');
+    await other.agent.post('/api/users/delete-author/follow');
+    const postId = await createPost(author.agent, 'regrettable #oops');
+    const keptId = await createPost(author.agent, 'unrelated #oops');
+    await other.agent.post(`/api/posts/${keptId}/like`);
+    await other.agent.post(`/api/posts/${postId}/like`);
+    const reply = await other.agent.post(`/api/posts/${postId}/reply`).send({ text: 'my answer #oops' });
+    const ownRepost = await author.agent.post(`/api/posts/${postId}/repost`);
+    const repost = await other.agent.post(`/api/posts/${postId}/repost`);
+    // New likes land on the original, but older rows can sit on the repost.
+    await prisma.like.create({ data: { userId: author.id, postId: repost.body.post.id } });
+
+    const deleted = await author.agent.delete(`/api/posts/${postId}`);
+    expect(deleted.status).toBe(204);
+
+    for (const id of [postId, ownRepost.body.post.id, repost.body.post.id]) {
+      expect((await other.agent.get(`/api/posts/${id}`)).status).toBe(404);
+    }
+    const listedIds = async (path: string) => {
+      const res = await other.agent.get(path);
+      expect(res.status).toBe(200);
+      return res.body.posts.map((post: { id: string }) => post.id).sort();
+    };
+    const remaining = [keptId, reply.body.id].sort();
+    expect(await listedIds('/api/timeline')).toEqual(remaining);
+    expect(await listedIds('/api/topics/oops/posts')).toEqual(remaining);
+    expect(await listedIds('/api/search?q=delete-')).toEqual(remaining);
+    expect(await listedIds('/api/users/delete-author/posts')).toEqual([keptId]);
+    expect(await listedIds('/api/users/delete-other/posts')).toEqual([reply.body.id]);
+
+    const keptReply = await other.agent.get(`/api/posts/${reply.body.id}`);
+    expect(keptReply.status).toBe(200);
+    expect(keptReply.body.post).toMatchObject({
+      text: 'my answer #oops',
+      replyToId: null,
+      replyTo: null,
+    });
+    expect(await prisma.like.findMany({ select: { postId: true } })).toEqual([{ postId: keptId }]);
+  });
+
+  it('lets an unverified author delete a reply and leaves its parent alone', async () => {
+    const author = await signUp('delete-author');
+    const other = await signUp('delete-other');
+    const parentId = await createPost(other.agent, 'the parent');
+    const reply = await author.agent.post(`/api/posts/${parentId}/reply`).send({ text: 'a typo' });
+    await prisma.user.update({ where: { id: author.id }, data: { emailVerifiedAt: null } });
+
+    expect((await author.agent.delete(`/api/posts/${reply.body.id}`)).status).toBe(204);
+
+    const parent = await other.agent.get(`/api/posts/${parentId}`);
+    expect(parent.status).toBe(200);
+    expect(parent.body.replies).toEqual([]);
+  });
+
+  it('removes a repost that is being created while the delete runs', async () => {
+    const author = await signUp('delete-author');
+    const other = await signUp('delete-other');
+    const postId = await createPost(author.agent, 'going away');
+
+    let deletion: Promise<{ status: number }> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.post.create({ data: { authorId: other.id, text: '', repostOfId: postId } });
+      deletion = author.agent.delete(`/api/posts/${postId}`).then((res) => res);
+      // Let the delete reach the database while this repost is uncommitted.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+
+    expect((await deletion)?.status).toBe(204);
+    expect(await prisma.post.count()).toBe(0);
+  });
+
+  it('keeps paging after the last loaded post is deleted', async () => {
+    const author = await signUp('delete-author');
+    // The two middle posts share a timestamp, so their order rests on the id.
+    const ids = ['d', 'c', 'b', 'a'];
+    const seconds = [3, 2, 2, 1];
+    const seed = () => prisma.post.createMany({
+      data: ids.map((id, index) => ({
+        id,
+        authorId: author.id,
+        text: `${id} #paging`,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, seconds[index])),
+      })),
+    });
+
+    for (const path of [
+      '/api/timeline',
+      '/api/users/delete-author/posts',
+      '/api/topics/paging/posts',
+      '/api/search?q=paging',
+    ]) {
+      await prisma.post.deleteMany();
+      await seed();
+      const page = async (cursor?: string) => {
+        const res = await author.agent.get(path).query({ limit: 2, ...(cursor ? { cursor } : {}) });
+        expect(res.status, path).toBe(200);
+        return {
+          ids: res.body.posts.map((post: { id: string }) => post.id),
+          nextCursor: res.body.nextCursor,
+        };
+      };
+
+      const first = await page();
+      expect(first.ids, path).toEqual(['d', 'c']);
+      expect((await author.agent.delete('/api/posts/c')).status).toBe(204);
+      expect(await page(first.nextCursor), path).toEqual({ ids: ['b', 'a'], nextCursor: null });
+
+      for (const cursor of ['c', 'not-a-date_c', '2026-01-01T00:00:00.000Z_']) {
+        const malformed = await author.agent.get(path).query({ cursor });
+        expect(malformed.status, `${path} ${cursor}`).toBe(400);
+      }
+    }
+  });
+});
