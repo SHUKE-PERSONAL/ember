@@ -77,6 +77,20 @@ describe('message encryption and access', () => {
     expect(read.body.conversations[0].unreadCount).toBe(0);
   });
 
+  it('finds the other user whatever the capitals in the handle', async () => {
+    const sender = await register('grace');
+    await register('Ada');
+
+    const sent = await sender.post('/api/messages/ada').send({ text: 'hello' });
+    expect(sent.status).toBe(201);
+    expect(sent.body.recipient.handle).toBe('Ada');
+    const thread = await sender.get('/api/messages/ADA');
+    expect(thread.status).toBe(200);
+    expect(thread.body.participant.handle).toBe('Ada');
+    expect(thread.body.messages).toHaveLength(1);
+    expect((await sender.post('/api/messages/GRACE').send({ text: 'me' })).status).toBe(404);
+  });
+
   it('does not expose a conversation to a non-participant', async () => {
     const sender = await register('message-owner');
     await register('message-other');

@@ -325,6 +325,47 @@ describe('POST /api/auth/login', () => {
     expect(after.body.id).toBe(victim.body.id);
   });
 
+  it.each(['ada', 'ADA', ' Ada ', 'ada@example.com', ' ADA@EXAMPLE.COM '])(
+    'finds Ada by %j and shows the handle and email as registered',
+    async (identifier) => {
+      await request(app).post('/api/auth/register')
+        .send({ handle: 'Ada', email: 'Ada@Example.com', password: 'correct-horse' });
+
+      const response = await request(app).post('/api/auth/login')
+        .send({ identifier, password: 'correct-horse' });
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({ handle: 'Ada', email: 'Ada@Example.com' });
+      expect(response.body.passwordHash).toBeUndefined();
+      expect(response.body.sessionVersion).toBeUndefined();
+    },
+  );
+
+  it('keeps older accounts whose handles differ only in case or outer spaces apart', async () => {
+    for (const [handle, email] of [
+      ['Bo', 'first@example.com'],
+      ['bo', 'second@example.com'],
+      ['Cy ', 'third@example.com'],
+      // An email match comes before this handle, whatever the capitals.
+      ['FIRST@example.com', 'fourth@example.com'],
+    ]) {
+      await prisma.user.create({
+        data: { handle, displayName: handle, email, passwordHash: await hashPassword(email) },
+      });
+    }
+    const login = (identifier: string, password: string) =>
+      request(app).post('/api/auth/login').send({ identifier, password });
+
+    expect((await login('Bo', 'first@example.com')).body.handle).toBe('Bo');
+    expect((await login('bo', 'second@example.com')).body.handle).toBe('bo');
+    expect((await login('Bo', 'second@example.com')).status).toBe(401);
+    for (const password of ['first@example.com', 'second@example.com']) {
+      expect((await login('BO', password)).status).toBe(401);
+    }
+    expect((await login('Cy ', 'third@example.com')).body.handle).toBe('Cy ');
+    expect((await login('FIRST@example.com', 'first@example.com')).body.handle).toBe('Bo');
+    expect((await login('FIRST@example.com', 'fourth@example.com')).status).toBe(401);
+  });
+
   it('returns invalid credentials for an unknown identifier', async () => {
     const response = await request(app).post('/api/auth/login').send({
       identifier: 'does-not-exist',
@@ -405,6 +446,39 @@ describe('POST /api/auth/register', () => {
     expect(response.status).toBe(400);
     expect(response.body).toEqual({ error });
     expect(await prisma.user.count()).toBe(0);
+  });
+
+  it.each([
+    ['ada', 'other@example.com'],
+    ['other', 'ada@example.com'],
+    ['other', ' ADA@example.com '],
+  ])('rejects %j with %j when Ada / Ada@Example.com exists', async (handle, email) => {
+    const register = (body: object) =>
+      request(app).post('/api/auth/register').send({ password: 'correct-horse', ...body });
+    expect((await register({ handle: 'Ada', email: 'Ada@Example.com' })).status).toBe(201);
+
+    const response = await register({ handle, email });
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({ error: 'handle or email already in use' });
+    expect(await prisma.user.count()).toBe(1);
+  });
+
+  it('does not treat "_" in a handle as a wildcard', async () => {
+    const register = (handle: string) => request(app).post('/api/auth/register')
+      .send({ handle, email: `${handle}@example.com`, password: 'correct-horse' });
+    expect((await register('a_b')).status).toBe(201);
+    expect((await register('axb')).status).toBe(201);
+
+    const found = await request(app).get('/api/users/A_B');
+    expect(found.status).toBe(200);
+    expect(found.body.handle).toBe('a_b');
+  });
+
+  it('trims the email and keeps its capitals', async () => {
+    const response = await request(app).post('/api/auth/register')
+      .send({ handle: 'ada', email: ' Ada@Example.com ', password: 'correct-horse' });
+    expect(response.status).toBe(201);
+    expect(response.body.email).toBe('Ada@Example.com');
   });
 
   it('trims the display name and bio before counting and storing them', async () => {
@@ -872,6 +946,37 @@ describe('email change', () => {
       emailVerifiedAt: null,
     });
     expect(await prisma.pendingEmailChange.count()).toBe(0);
+  });
+
+  it('ignores case when comparing the new address with existing ones', async () => {
+    const agent = request.agent(app);
+    const { registration } = await registerAndGetToken(agent, {
+      handle: 'grace',
+      email: 'grace@example.com',
+      password: 'correct-horse',
+    });
+    const { token } = await requestEmailChangeAndGetToken(agent, {
+      currentPassword: 'correct-horse',
+      newEmail: ' ADA@example.com ',
+    });
+    // The address is taken between the request and the confirmation.
+    await registerAndGetToken(request.agent(app), {
+      handle: 'ada',
+      email: 'Ada@Example.com',
+      password: 'correct-horse',
+    });
+    const confirmed = await agent.post('/api/auth/confirm-email-change').send({ token });
+    expect(confirmed.status).toBe(409);
+    expect(confirmed.body).toEqual({ error: 'email already in use' });
+
+    const change = (newEmail: string) => agent.post('/api/auth/change-email')
+      .send({ currentPassword: 'correct-horse', newEmail });
+    expect((await change('ADA@example.com')).status).toBe(409);
+    const own = await change('Grace@Example.com');
+    expect(own.status).toBe(400);
+    expect(own.body).toEqual({ error: 'new email must be different' });
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: registration.body.id } }))
+      .toMatchObject({ email: 'grace@example.com' });
   });
 
   it('replaces one hashed pending token, confirms atomically, and keeps the session', async () => {

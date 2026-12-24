@@ -97,6 +97,14 @@ describe('POST /api/auth/request-password-reset', () => {
     expect(JSON.stringify(stored)).not.toContain(mailedToken());
   });
 
+  it('ignores case and outer spaces and mails the stored address', async () => {
+    await prisma.user.update({ where: { id: userId }, data: { email: 'Ada@Example.com' } });
+    expect((await requestReset(' ada@example.com ')).body).toEqual(PENDING);
+    expect(resendSend).toHaveBeenCalledOnce();
+    expect(resendSend.mock.calls[0][0].to).toEqual(['Ada@Example.com']);
+    expect((await reset(mailedToken())).body).toMatchObject({ id: userId });
+  });
+
   it('gives an unknown email the same answer and sends nothing', async () => {
     const response = await requestReset('nobody@example.com');
     expect(response.status).toBe(202);
