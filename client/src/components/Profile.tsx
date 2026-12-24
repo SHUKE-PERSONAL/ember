@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, type Post, type Profile as ProfileData, type User } from '../api';
+import { withoutPost } from '../lib/withoutPost';
 import { useAuth } from './AuthGate';
 import { PostItem } from './PostItem';
 
@@ -79,6 +80,8 @@ export function Profile({
     }
   };
 
+  const removePost = (id: string) => setPosts((current) => withoutPost(current, id));
+
   if (loading) return <p className="muted">Loading profile…</p>;
   if (error && !profile) return <p className="error">{error}</p>;
   if (!profile) return <p className="error">user not found</p>;
@@ -132,8 +135,8 @@ export function Profile({
 
       <section aria-label={`${profile.handle}'s posts`}>
         <h3 className="section-title">Posts</h3>
-        {posts.length === 0 && <p className="muted empty">No posts yet.</p>}
-        {posts.map((post) => <PostItem key={post.id} post={post} />)}
+        {posts.length === 0 && !nextCursor && <p className="muted empty">No posts yet.</p>}
+        {posts.map((post) => <PostItem key={post.id} post={post} onDeleted={removePost} />)}
         {nextCursor && (
           <button type="button" className="load-more" onClick={loadMore} disabled={loadingMore}>
             {loadingMore ? 'Loading…' : 'Load more'}

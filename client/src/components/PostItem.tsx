@@ -15,15 +15,18 @@ function ReplyingTo({ parent }: { parent: ParentPost }) {
 
 // A single timeline post. Text longer than 140 graphemes folds to the first
 // 140 with a 展开 / "Show more" toggle; full text is always present client-side.
-// `hideReplyTo` is for lists shown directly under the parent post.
+// `hideReplyTo` is for lists shown directly under the parent post. `onDeleted`
+// runs once the server has deleted the post; the owner of the list removes it.
 export function PostItem({
   post,
   fullText = false,
   hideReplyTo = false,
+  onDeleted,
 }: {
   post: Post;
   fullText?: boolean;
   hideReplyTo?: boolean;
+  onDeleted: (id: string) => void;
 }) {
   const { user, showAuth } = useAuth();
   const [expanded, setExpanded] = useState(false);
@@ -35,6 +38,7 @@ export function PostItem({
   const { head, truncated } = foldAt(post.text, SOFT_LIMIT);
   const originalFolded = post.repostOf ? foldAt(post.repostOf.text, SOFT_LIMIT) : null;
   const showFullText = fullText || expanded;
+  const canDelete = user?.id === post.author.id && !post.repostOfId;
 
   const toggleLike = async () => {
     if (!user) {
@@ -70,6 +74,19 @@ export function PostItem({
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'could not update repost');
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const deletePost = async () => {
+    if (!window.confirm('Delete this post permanently?')) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deletePost(post.id);
+      onDeleted(post.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'could not delete post');
       setBusy(false);
     }
   };
@@ -130,6 +147,11 @@ export function PostItem({
         <button type="button" className="link" onClick={toggleRepost} disabled={busy}>
           {reposted ? 'Unrepost' : 'Repost'}
         </button>
+        {canDelete && (
+          <button type="button" className="link" onClick={deletePost} disabled={busy}>
+            Delete
+          </button>
+        )}
       </footer>
       {error && <p className="error">{error}</p>}
     </article>

@@ -1,5 +1,6 @@
 import { useEffect, useState, forwardRef, useImperativeHandle } from 'react';
 import { api, type Post } from '../api';
+import { withoutPost } from '../lib/withoutPost';
 import { PostItem } from './PostItem';
 
 export interface TimelineHandle {
@@ -45,16 +46,18 @@ export const Timeline = forwardRef<TimelineHandle>(function Timeline(_props, ref
     }
   };
 
+  const removePost = (id: string) => setPosts((current) => withoutPost(current, id));
+
   if (loading) return <p className="muted">Loading timeline…</p>;
   if (loadError) return <p className="error">{loadError}</p>;
-  if (posts.length === 0) {
+  if (posts.length === 0 && !nextCursor) {
     return <p className="muted empty">Nothing here yet. Write the first post.</p>;
   }
 
   return (
     <div className="timeline">
       {posts.map((p) => (
-        <PostItem key={p.id} post={p} />
+        <PostItem key={p.id} post={p} onDeleted={removePost} />
       ))}
       {loadMoreError && <p className="error">{loadMoreError}</p>}
       {nextCursor && (

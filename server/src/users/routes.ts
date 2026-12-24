@@ -2,12 +2,10 @@ import { Router, type Request, type Response } from 'express';
 import { prisma } from '../db.js';
 import { requireAuth } from '../auth/requireAuth.js';
 import { asyncHandler } from '../util/asyncHandler.js';
+import { newestFirst, paginateRows, parsePage } from '../posts/pagination.js';
 import { postSelect, serializePost } from '../posts/routes.js';
 
 export const usersRouter = Router();
-
-const DEFAULT_LIMIT = 20;
-const MAX_LIMIT = 50;
 
 const profileShape = {
   id: true,
@@ -69,25 +67,19 @@ usersRouter.get('/users/:handle/posts', asyncHandler(async (req: Request, res: R
   });
   if (!user) return res.status(404).json({ error: 'user not found' });
 
-  const rawLimit = Number(req.query.limit);
-  const limit = Number.isFinite(rawLimit)
-    ? Math.min(Math.max(Math.trunc(rawLimit), 1), MAX_LIMIT)
-    : DEFAULT_LIMIT;
-  const cursor = typeof req.query.cursor === 'string' && req.query.cursor.length > 0
-    ? req.query.cursor
-    : undefined;
+  const pageRequest = parsePage(req, res);
+  if (!pageRequest) return;
+  const { limit, after } = pageRequest;
 
   const rows = await prisma.post.findMany({
-    where: { authorId: user.id },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    where: { authorId: user.id, AND: after },
+    orderBy: newestFirst,
     take: limit + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     select: postSelect(req.session.userId ?? null),
   });
 
-  const posts = rows.slice(0, limit).map(serializePost);
-  const nextCursor = rows.length > limit ? posts[posts.length - 1].id : null;
-  return res.json({ posts, nextCursor });
+  const page = paginateRows(rows, limit);
+  return res.json({ posts: page.rows.map(serializePost), nextCursor: page.nextCursor });
 }));
 
 usersRouter.get('/users/:handle', asyncHandler(async (req: Request, res: Response) => {

@@ -7,6 +7,7 @@ import {
   type User,
 } from '../api';
 import { graphemeCount, MAX_GRAPHEMES, SOFT_LIMIT } from '../lib/grapheme';
+import { withoutPost } from '../lib/withoutPost';
 import { useAuth } from './AuthGate';
 import { PostItem } from './PostItem';
 
@@ -120,7 +121,7 @@ export function PostDetail({
       {post && (
         <>
           <section aria-label="Post detail">
-            <PostItem post={post} fullText />
+            <PostItem post={post} fullText onDeleted={() => { window.location.href = '/'; }} />
           </section>
           {!user ? (
             <section className="reply-compose compose-notice">
@@ -158,7 +159,15 @@ export function PostDetail({
           <section aria-label="Replies">
             <h2 className="section-title">Replies</h2>
             {replies.length === 0 && <p className="muted empty">No replies yet.</p>}
-            {replies.map((reply) => <PostItem key={reply.id} post={reply} fullText hideReplyTo />)}
+            {replies.map((reply) => (
+              <PostItem
+                key={reply.id}
+                post={reply}
+                fullText
+                hideReplyTo
+                onDeleted={(replyId) => setReplies((current) => withoutPost(current, replyId))}
+              />
+            ))}
           </section>
         </>
       )}
