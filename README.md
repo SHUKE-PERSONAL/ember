@@ -176,6 +176,7 @@ done
 - `GET /api/topics/:tag/posts` → cursor-paginated posts containing a topic tag, newest first
 - `GET /api/search?q=` → matching posts and users for a search query
 - `GET /api/posts/:id` → a post and its direct replies; a repost id returns the original post and its replies
+- Every returned post, including the original embedded in a repost, has `replyTo`: the parent's `id` and public `author` (`id`, `handle`, `displayName`), or `null` when the post is not a reply
 - `POST /api/posts` → create a session-authenticated post (requires email activation and observes the posting cooldown), or send `{ "text": "note content", "source": "happynotes", "externalId": "12345" }` with `Authorization: Bearer <key>` for an external integration; the source/externalId pair is unique per account, and repeating it returns 409 without creating a post
 - `POST /api/posts/:id/reply` → create a reply (requires email activation and observes the posting cooldown); a repost id replies to the original post
 - `POST /api/posts/:id/like` / `DELETE /api/posts/:id/like` → like or unlike a post; a repost id acts on the original post

@@ -524,10 +524,10 @@ describe('actions on a repost', () => {
       });
       expect(Object.keys(own).sort()).toEqual([
         'author', 'createdAt', 'externalId', 'id', 'likeCount', 'liked',
-        'replyToId', 'repostOf', 'repostOfId', 'reposted', 'source', 'text',
+        'replyTo', 'replyToId', 'repostOf', 'repostOfId', 'reposted', 'source', 'text',
       ]);
       expect(Object.keys(own.repostOf).sort()).toEqual([
-        'author', 'createdAt', 'externalId', 'id', 'replyToId', 'repostOfId', 'source', 'text',
+        'author', 'createdAt', 'externalId', 'id', 'replyTo', 'replyToId', 'repostOfId', 'source', 'text',
       ]);
 
       expect(await listed(third, path, repostId)).toMatchObject({ reposted: false });
@@ -605,6 +605,64 @@ describe('actions on a repost', () => {
     expect(undone.body).toEqual({ reposted: false });
     expect((await third.get(`/api/posts/${second.body.post.id}`)).status).toBe(404);
     expect(await listed(reposter, '/api/timeline', repostId)).toMatchObject({ reposted: true });
+  });
+});
+
+describe('replyTo on returned posts', () => {
+  it('names the parent of a reply on every endpoint and is null otherwise', async () => {
+    const parentAuthor = request.agent(app);
+    const replier = request.agent(app);
+    const parentUser = await registerAndVerify(parentAuthor, {
+      handle: 'parent-author',
+      displayName: 'Parent Author',
+      email: 'parent-author@example.com',
+      password: 'correct-horse',
+    });
+    await registerAndVerify(replier, {
+      handle: 'replier',
+      email: 'replier@example.com',
+      password: 'correct-horse',
+    });
+    const parent = await parentAuthor.post('/api/posts').send({ text: 'parent #thread' });
+    const reply = await replier.post(`/api/posts/${parent.body.id}/reply`).send({ text: 'reply #thread' });
+    expect(reply.status).toBe(201);
+    const repost = await replier.post(`/api/posts/${reply.body.id}/repost`);
+    expect(repost.status).toBe(201);
+
+    // toEqual on the whole object also rules out an email field.
+    const replyTo = {
+      id: parent.body.id,
+      author: { id: parentUser.body.id, handle: 'parent-author', displayName: 'Parent Author' },
+    };
+    expect(parent.body.replyTo).toBeNull();
+    expect(reply.body.replyTo).toEqual(replyTo);
+
+    const find = async (path: string, id: string) => {
+      const res = await request(app).get(path);
+      expect(res.status).toBe(200);
+      const post = res.body.posts.find((row: { id: string }) => row.id === id);
+      expect(post, `${id} in ${path}`).toBeDefined();
+      return post;
+    };
+    for (const [replyPath, parentPath] of [
+      ['/api/timeline', '/api/timeline'],
+      ['/api/users/replier/posts', '/api/users/parent-author/posts'],
+      ['/api/topics/thread/posts', '/api/topics/thread/posts'],
+      ['/api/search?q=thread', '/api/search?q=thread'],
+    ]) {
+      expect((await find(replyPath, reply.body.id)).replyTo).toEqual(replyTo);
+      expect((await find(parentPath, parent.body.id)).replyTo).toBeNull();
+    }
+
+    const parentDetail = await request(app).get(`/api/posts/${parent.body.id}`);
+    expect(parentDetail.body.post.replyTo).toBeNull();
+    expect(parentDetail.body.replies[0].replyTo).toEqual(replyTo);
+    const replyDetail = await request(app).get(`/api/posts/${reply.body.id}`);
+    expect(replyDetail.body.post.replyTo).toEqual(replyTo);
+
+    const reposted = await find('/api/timeline', repost.body.post.id);
+    expect(reposted.replyTo).toBeNull();
+    expect(reposted.repostOf.replyTo).toEqual(replyTo);
   });
 });
 

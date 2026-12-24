@@ -11,6 +11,7 @@ const post: Post = {
   id: 'post-id',
   text: 'hello',
   replyToId: null,
+  replyTo: null,
   repostOfId: null,
   createdAt: '2026-01-01T00:00:00.000Z',
   author: { id: 'author-id', handle: 'author', displayName: 'Author' },
@@ -178,5 +179,44 @@ describe('PostDetail posting notices', () => {
 
     expect(showAuth).toHaveBeenCalledOnce();
     expect(reply).not.toHaveBeenCalled();
+  });
+});
+
+describe('PostDetail reply line', () => {
+  it('shows whom the opened reply answers but not on the replies below it', async () => {
+    const parent = { id: 'parent-id', author: { id: 'p', handle: 'parent', displayName: 'Parent' } };
+    const child: Post = {
+      ...post,
+      id: 'child-id',
+      text: 'a nested reply',
+      replyToId: post.id,
+      replyTo: { id: post.id, author: post.author },
+    };
+    vi.spyOn(api, 'postDetail').mockResolvedValue({
+      post: { ...post, replyToId: parent.id, replyTo: parent },
+      replies: [child],
+    });
+    const container = document.createElement('div');
+    let root: Root | undefined;
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <AuthProvider user={verifiedUser} showAuth={vi.fn()}>
+          <PostDetail id="post-id" user={verifiedUser} logout={vi.fn()} />
+        </AuthProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const link = container.querySelector('[aria-label="Post detail"] .replying-to a');
+    expect(link?.textContent).toBe('Replying to @parent');
+    expect(link?.getAttribute('href')).toBe('/posts/parent-id');
+    const replies = container.querySelector('[aria-label="Replies"]');
+    expect(replies?.textContent).toContain('a nested reply');
+    expect(replies?.querySelector('.replying-to')).toBeNull();
+
+    act(() => root?.unmount());
+    vi.restoreAllMocks();
   });
 });

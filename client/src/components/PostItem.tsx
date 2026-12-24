@@ -1,13 +1,30 @@
 import { useState } from 'react';
-import { api, ApiError, type Post } from '../api';
+import { api, ApiError, type ParentPost, type Post } from '../api';
 import { foldAt, SOFT_LIMIT } from '../lib/grapheme';
 import { relativeTime } from '../lib/relativeTime';
 import { useAuth } from './AuthGate';
 import { PostText } from './PostText';
 
+function ReplyingTo({ parent }: { parent: ParentPost }) {
+  return (
+    <p className="replying-to">
+      <a href={`/posts/${encodeURIComponent(parent.id)}`}>Replying to @{parent.author.handle}</a>
+    </p>
+  );
+}
+
 // A single timeline post. Text longer than 140 graphemes folds to the first
 // 140 with a 展开 / "Show more" toggle; full text is always present client-side.
-export function PostItem({ post, fullText = false }: { post: Post; fullText?: boolean }) {
+// `hideReplyTo` is for lists shown directly under the parent post.
+export function PostItem({
+  post,
+  fullText = false,
+  hideReplyTo = false,
+}: {
+  post: Post;
+  fullText?: boolean;
+  hideReplyTo?: boolean;
+}) {
   const { user, showAuth } = useAuth();
   const [expanded, setExpanded] = useState(false);
   const [liked, setLiked] = useState(post.liked);
@@ -69,6 +86,7 @@ export function PostItem({ post, fullText = false }: { post: Post; fullText?: bo
           <time dateTime={post.createdAt}>{relativeTime(post.createdAt)}</time>
         </a>
       </header>
+      {post.replyTo && !hideReplyTo && <ReplyingTo parent={post.replyTo} />}
       {post.repostOf ? (
         <div className="repost">
           <p className="repost-label">{post.author.displayName} reposted</p>
@@ -77,6 +95,7 @@ export function PostItem({ post, fullText = false }: { post: Post; fullText?: bo
               <span className="name">{post.repostOf.author.displayName}</span>
               <span className="handle">@{post.repostOf.author.handle}</span>
             </a>
+            {post.repostOf.replyTo && <ReplyingTo parent={post.repostOf.replyTo} />}
             <p className="body">
               <PostText text={showFullText ? post.repostOf.text : (originalFolded?.truncated
                 ? `${originalFolded.head}…`
