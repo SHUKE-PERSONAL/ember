@@ -166,6 +166,11 @@ below returns `429` with `retryAfterSeconds`, except where noted. The limits are
 held in memory, so a restart clears them. The client address is Express
 `req.ip`; behind Cloudflare it is an edge address that several people may share.
 
+A request body may be up to 100 KB; a larger one returns `413`. A body that is
+not valid JSON, a broken URL escape, or text with a NUL character or half of a
+surrogate pair (such as an emoji cut in two) returns `400`. Both carry a
+readable `error`.
+
 Capitals do not matter in a handle or email. Login, password reset, and every
 `:handle` route below look for an exact match first. Without one they ignore
 case, and accept the result only when a single account matches. Registration and
