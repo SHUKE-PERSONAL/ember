@@ -160,10 +160,10 @@ done
 ## Endpoints
 
 - `GET /api/health` → `{ "status": "ok" }`
-- `POST /api/auth/register` → create and auto-login an account, then send an activation email; successful responses include `emailDelivery: "sent"` or `"logged"`
-- `POST /api/auth/login` → authenticate by email or handle
+- `POST /api/auth/register` → create and auto-login an account, then send an activation email; `handle` is trimmed and must be 1-30 characters, each a letter or number in any script, `_`, or `-`; `email` must contain `@`; successful responses include `emailDelivery: "sent"` or `"logged"`
+- `POST /api/auth/login` → authenticate by email or handle; an email match takes precedence
 - `POST /api/auth/change-password` → change the authenticated user's password with `{ "currentPassword": "...", "newPassword": "..." }`; returns `204 No Content`
-- `POST /api/auth/change-email` → request a verified email change with `{ "currentPassword": "...", "newEmail": "..." }`; returns `202 { "status": "pending" }` and sends a 24-hour confirmation link while the current email remains active
+- `POST /api/auth/change-email` → request a verified email change with `{ "currentPassword": "...", "newEmail": "..." }`; `newEmail` must contain `@`; returns `202 { "status": "pending" }` and sends a 24-hour confirmation link while the current email remains active
 - `POST /api/auth/confirm-email-change` → consume a 24-hour confirmation token with `{ "token": "..." }`; atomically updates the email, marks it verified, and returns the safe self-facing user
 - `POST /api/auth/activate` → activate an account with `{ "token": "..." }`
 - `POST /api/auth/resend-activation` → resend the authenticated user's activation email; successful delivery responses include `emailDelivery: "sent"` or `"logged"` (`"not-needed"` when already verified)

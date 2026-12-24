@@ -7,7 +7,7 @@ export interface PostToken {
 
 const TOKEN_PATTERN = /[@#][\p{L}\p{N}_-]+/gu;
 const TOKEN_CHARACTER = /[\p{L}\p{N}_-]/u;
-const VALID_TOPIC = /^[\p{L}\p{N}_-]+$/u;
+export const VALID_TOKEN_VALUE = /^[\p{L}\p{N}_-]+$/u;
 
 export function extractPostTokens(text: string): PostToken[] {
   const tokens: PostToken[] = [];
@@ -29,7 +29,7 @@ export function extractPostTokens(text: string): PostToken[] {
 
 export function normalizeTopicTag(value: string) {
   const tag = value.trim().replace(/^#/, '');
-  return VALID_TOPIC.test(tag) ? tag.toLowerCase() : null;
+  return VALID_TOKEN_VALUE.test(tag) ? tag.toLowerCase() : null;
 }
 
 export function postHasTopic(text: string, tag: string) {

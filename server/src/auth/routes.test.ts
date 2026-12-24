@@ -11,6 +11,7 @@ vi.mock('resend', () => ({
 import request from 'supertest';
 import { prisma } from '../db.js';
 import { createApp } from '../index.js';
+import { hashPassword } from './password.js';
 import { hashVerificationToken } from './verification.js';
 
 const app = createApp();
@@ -162,6 +163,46 @@ describe('POST /api/auth/login', () => {
     expect(byHandle.body.passwordHash).toBeUndefined();
   });
 
+  it('logs in the owner of an email that another account has as its handle', async () => {
+    const email = 'victim@example.com';
+    const agent = request.agent(app);
+    const victim = await agent.post('/api/auth/register').send({
+      handle: 'victim',
+      email,
+      password: 'victim-password',
+    });
+    expect(victim.status).toBe(201);
+    // Registration rejects this handle, so insert it the way an older account has it.
+    await prisma.user.create({
+      data: {
+        handle: email,
+        displayName: 'Squatter',
+        email: 'squatter@example.com',
+        passwordHash: await hashPassword('squatter-password'),
+      },
+    });
+
+    const before = await request(app).post('/api/auth/login').send({
+      identifier: email,
+      password: 'victim-password',
+    });
+    expect(before.status).toBe(200);
+    expect(before.body.id).toBe(victim.body.id);
+
+    const change = await agent.post('/api/auth/change-password').send({
+      currentPassword: 'victim-password',
+      newPassword: 'new-victim-password',
+    });
+    expect(change.status).toBe(204);
+
+    const after = await request(app).post('/api/auth/login').send({
+      identifier: email,
+      password: 'new-victim-password',
+    });
+    expect(after.status).toBe(200);
+    expect(after.body.id).toBe(victim.body.id);
+  });
+
   it('returns invalid credentials for an unknown identifier', async () => {
     const response = await request(app).post('/api/auth/login').send({
       identifier: 'does-not-exist',
@@ -186,6 +227,58 @@ describe('POST /api/auth/register', () => {
       password: 'correct-horse',
     });
     expect(missingEmail.status).toBe(400);
+  });
+
+  it.each([
+    'victim@example.com',
+    'a b',
+    'x/y',
+    'j.doe',
+    'a'.repeat(31),
+  ])('rejects the handle %j without creating a user', async (handle) => {
+    const response = await request(app).post('/api/auth/register').send({
+      handle,
+      email: 'rejected-handle@example.com',
+      password: 'correct-horse',
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({
+      error: 'handle must be 1-30 characters: letters, numbers, "_" or "-"',
+    });
+    expect(await prisma.user.count()).toBe(0);
+  });
+
+  it.each([
+    ['ada', 'ada'],
+    ['a_b-1', 'a_b-1'],
+    ['舒克', '舒克'],
+    ['a'.repeat(30), 'a'.repeat(30)],
+    // Astral-plane letters are one character each, not two UTF-16 units.
+    ['𠮷'.repeat(30), '𠮷'.repeat(30)],
+    [' ada ', 'ada'],
+  ])('registers the handle %j as %j', async (handle, stored) => {
+    const response = await request(app).post('/api/auth/register').send({
+      handle,
+      email: 'accepted-handle@example.com',
+      password: 'correct-horse',
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({ handle: stored, displayName: stored });
+    expect(await prisma.user.count({ where: { handle: stored } })).toBe(1);
+  });
+
+  it('rejects an email without an @ so it cannot shadow a handle at login', async () => {
+    const response = await request(app).post('/api/auth/register').send({
+      handle: 'email-squatter',
+      email: 'ada',
+      password: 'correct-horse',
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: 'email must contain "@"' });
+    expect(await prisma.user.count()).toBe(0);
   });
 
   it('fails closed for missing or blank production mail keys while keeping the token', async () => {
@@ -606,6 +699,13 @@ describe('email change', () => {
     });
     expect(sameEmail.status).toBe(400);
 
+    const notAnEmail = await agent.post('/api/auth/change-email').send({
+      currentPassword: 'correct-horse',
+      newEmail: 'ada',
+    });
+    expect(notAnEmail.status).toBe(400);
+    expect(notAnEmail.body).toEqual({ error: 'newEmail must contain "@"' });
+
     const ownedEmail = await agent.post('/api/auth/change-email').send({
       currentPassword: 'correct-horse',
       newEmail: 'email-change-owned@example.com',
@@ -753,7 +853,7 @@ describe('email change', () => {
   it('rejects provider failures without leaving a pending token', async () => {
     const agent = request.agent(app);
     const { registration } = await registerAndGetToken(agent, {
-      handle: 'email-change-provider-failure-user',
+      handle: 'change-provider-failure-user',
       email: 'email-change-provider-failure-old@example.com',
       password: 'correct-horse',
     });
