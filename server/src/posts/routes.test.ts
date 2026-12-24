@@ -825,6 +825,87 @@ describe('mentions, topics, and search', () => {
     expect(empty.status).toBe(200);
     expect(empty.body).toEqual({ posts: [], users: [], nextCursor: null });
   });
+
+  describe('literal matching', () => {
+    const createUser = (handle: string, displayName = 'Someone') =>
+      prisma.user.create({
+        data: { handle, displayName, email: `${handle}@example.com`, passwordHash: 'unused' },
+      });
+
+    // Later texts get later timestamps, so results list them in reverse.
+    async function createPosts(authorId: string, texts: string[]) {
+      const start = Date.now();
+      await prisma.post.createMany({
+        data: texts.map((text, index) => ({ authorId, text, createdAt: new Date(start + index) })),
+      });
+    }
+
+    async function search(q: string, page: Record<string, string | number> = {}) {
+      const res = await request(app).get('/api/search').query({ q, ...page });
+      expect(res.status).toBe(200);
+      return {
+        texts: res.body.posts.map((post: { text: string }) => post.text) as string[],
+        handles: res.body.users.map((user: { handle: string }) => user.handle) as string[],
+        nextCursor: res.body.nextCursor as string | null,
+      };
+    }
+
+    it.each([
+      ['100%', '100% sure', '100 people'],
+      ['snake_case', 'a snake_case name', 'a snakeXcase name'],
+      ['\\', 'C:\\temp', 'C:/temp'],
+      ['\\%', 'escaped \\% sign', 'escaped \\ and % apart'],
+    ])('finds only posts containing %j as typed', async (query, match, other) => {
+      const author = await createUser('writer');
+      await createPosts(author.id, [match, other]);
+
+      expect((await search(query)).texts).toEqual([match]);
+    });
+
+    it('matches "_" literally in post text, handles and display names', async () => {
+      const writer = await createUser('writer');
+      const underscoreHandle = await createUser('a_b');
+      const underscoreName = await createUser('named', 'Under_score');
+      const plain = await createUser('axb');
+      await createPosts(writer.id, ['plain text', 'some_text']);
+      await createPosts(underscoreHandle.id, ['by handle']);
+      await createPosts(underscoreName.id, ['by display name']);
+      await createPosts(plain.id, ['by axb']);
+
+      const underscore = await search('_');
+      expect(underscore.handles).toEqual(['a_b', 'named']);
+      expect(underscore.texts.sort()).toEqual(['by display name', 'by handle', 'some_text']);
+      expect((await search('a_b')).handles).toEqual(['a_b']);
+    });
+
+    it('ignores a leading "@" for people but not for posts', async () => {
+      const writer = await createUser('writer');
+      const ada = await createUser('ada');
+      await createUser('a_b');
+      await createUser('axb');
+      await createPosts(writer.id, ['hi @ada', 'hi ada']);
+      await createPosts(ada.id, ['written by ada']);
+
+      expect((await search('@a_b')).handles).toEqual(['a_b']);
+      expect((await search('@A_B')).handles).toEqual(['a_b']);
+      expect(await search('@ada')).toMatchObject({ handles: ['ada'], texts: ['hi @ada'] });
+      expect(await search('@')).toMatchObject({ handles: [], texts: ['hi @ada'] });
+    });
+
+    it('ignores case and pages through literal matches', async () => {
+      const author = await createUser('writer', 'Grace Hopper');
+      await createPosts(author.id, ['100% one', '100 people', '100% two', '100% three', 'Hello World']);
+
+      expect((await search('hELLO wORLD')).texts).toEqual(['Hello World']);
+      expect((await search('gRACE')).handles).toEqual(['writer']);
+
+      const first = await search('100%', { limit: 2 });
+      expect(first.texts).toEqual(['100% three', '100% two']);
+      expect(first.nextCursor).not.toBeNull();
+      const second = await search('100%', { limit: 2, cursor: first.nextCursor! });
+      expect(second).toMatchObject({ texts: ['100% one'], nextCursor: null });
+    });
+  });
 });
 
 describe('DELETE /api/posts/:id', () => {
