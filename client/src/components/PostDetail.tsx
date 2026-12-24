@@ -158,7 +158,7 @@ export function PostDetail({
           <section aria-label="Replies">
             <h2 className="section-title">Replies</h2>
             {replies.length === 0 && <p className="muted empty">No replies yet.</p>}
-            {replies.map((reply) => <PostItem key={reply.id} post={reply} fullText />)}
+            {replies.map((reply) => <PostItem key={reply.id} post={reply} fullText hideReplyTo />)}
           </section>
         </>
       )}

@@ -11,6 +11,7 @@ const post: Post = {
   id: 'post-id',
   text: 'hello',
   replyToId: null,
+  replyTo: null,
   repostOfId: null,
   createdAt: '2026-01-01T00:00:00.000Z',
   author: { id: 'author-id', handle: 'author', displayName: 'Author' },
@@ -99,5 +100,66 @@ describe('PostItem interactions', () => {
     expect(like).not.toHaveBeenCalled();
     expect(repost).not.toHaveBeenCalled();
     container.remove();
+  });
+});
+
+describe('PostItem reply line', () => {
+  let root: Root | undefined;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+  });
+
+  const replyTo = {
+    id: 'parent/id',
+    author: { id: 'parent-author-id', handle: 'parent', displayName: 'Parent' },
+  };
+
+  function render(item: Post) {
+    const container = document.createElement('div');
+    act(() => {
+      root = createRoot(container);
+      root.render(
+        <AuthProvider user={user} showAuth={vi.fn()}>
+          <PostItem post={item} />
+        </AuthProvider>,
+      );
+    });
+    return container;
+  }
+
+  it('links a reply to its parent above the text', () => {
+    const container = render({ ...post, replyToId: replyTo.id, replyTo });
+
+    const link = container.querySelector('.replying-to a');
+    expect(link?.textContent).toBe('Replying to @parent');
+    expect(link?.getAttribute('href')).toBe('/posts/parent%2Fid');
+    expect(container.querySelector('.replying-to')?.nextElementSibling?.className).toBe('body');
+  });
+
+  it('shows no line on a top-level post', () => {
+    expect(render(post).textContent).not.toContain('Replying to');
+  });
+
+  it('shows the line of a reposted reply inside the embedded original', () => {
+    const container = render({
+      ...post,
+      text: '',
+      repostOfId: 'reply-id',
+      repostOf: {
+        id: 'reply-id',
+        text: 'the reply',
+        replyToId: replyTo.id,
+        replyTo,
+        repostOfId: null,
+        createdAt: post.createdAt,
+        author: { id: 'replier-id', handle: 'replier', displayName: 'Replier' },
+      },
+    });
+
+    expect(container.querySelectorAll('.replying-to')).toHaveLength(1);
+    const link = container.querySelector('.repost-original .replying-to a');
+    expect(link?.textContent).toBe('Replying to @parent');
+    expect(link?.getAttribute('href')).toBe('/posts/parent%2Fid');
   });
 });

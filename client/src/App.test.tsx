@@ -21,6 +21,7 @@ const publicPost: Post = {
   id: 'public-post',
   text: 'A public post',
   replyToId: null,
+  replyTo: null,
   repostOfId: null,
   createdAt: '2026-08-22T00:00:00.000Z',
   author: { id: 'author-id', handle: 'author', displayName: 'Public Author' },

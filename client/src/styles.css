@@ -198,6 +198,20 @@ button.more {
   font-size: 0.9em;
 }
 
+.replying-to {
+  margin: 0 0 0.35rem;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.replying-to a {
+  color: inherit;
+}
+
+.repost-original .replying-to {
+  margin: 0.35rem 0 0;
+}
+
 .repost-original {
   padding: 0.65rem;
   border: 1px solid var(--border);

@@ -21,6 +21,7 @@ const originalPostSelect = {
   source: true,
   externalId: true,
   replyToId: true,
+  replyTo: { select: { id: true, author: { select: publicAuthor } } },
   repostOfId: true,
   createdAt: true,
   author: { select: publicAuthor },

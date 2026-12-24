@@ -70,10 +70,16 @@ export interface Author {
   displayName: string;
 }
 
+export interface ParentPost {
+  id: string;
+  author: Author;
+}
+
 export interface OriginalPost {
   id: string;
   text: string;
   replyToId: string | null;
+  replyTo: ParentPost | null;
   repostOfId: string | null;
   createdAt: string;
   author: Author;
@@ -83,6 +89,7 @@ export interface Post {
   id: string;
   text: string;
   replyToId: string | null;
+  replyTo: ParentPost | null;
   repostOfId: string | null;
   createdAt: string;
   author: Author;
