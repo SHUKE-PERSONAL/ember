@@ -114,9 +114,10 @@ export function PostItem({
             </a>
             {post.repostOf.replyTo && <ReplyingTo parent={post.repostOf.replyTo} />}
             <p className="body">
-              <PostText text={showFullText ? post.repostOf.text : (originalFolded?.truncated
-                ? `${originalFolded.head}…`
-                : post.repostOf.text)} />
+              <PostText
+                text={post.repostOf.text}
+                shownLength={showFullText ? undefined : originalFolded?.head.length}
+              />
               {originalFolded?.truncated && !fullText && (
                 <button type="button" className="link more" onClick={() => setExpanded((v) => !v)}>
                   {expanded ? '收起 / Show less' : '展开 / Show more'}
@@ -127,7 +128,7 @@ export function PostItem({
         </div>
       ) : (
         <p className="body">
-          <PostText text={showFullText ? post.text : (truncated ? `${head}…` : post.text)} />
+          <PostText text={post.text} shownLength={showFullText ? undefined : head.length} />
           {truncated && !fullText && (
             <button type="button" className="link more" onClick={() => setExpanded((v) => !v)}>
               {expanded ? '收起 / Show less' : '展开 / Show more'}

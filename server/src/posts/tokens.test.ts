@@ -15,4 +15,17 @@ describe('post token parsing', () => {
     expect(postHasTopic('An #embers post', 'ember')).toBe(false);
     expect(postHasTopic('An email at a#ember.example', 'ember')).toBe(false);
   });
+
+  it('ignores @ and # inside web addresses', () => {
+    expect(extractPostTokens('https://example.com/@ada#ember')).toEqual([]);
+    expect(extractPostTokens('Https://example.com/#ember, then #ember @ada')).toEqual([
+      { type: 'topic', value: 'ember' },
+      { type: 'mention', value: 'ada' },
+    ]);
+    expect(extractPostTokens('#话题https://example.com/#a，#ember')).toEqual([
+      { type: 'topic', value: '话题' },
+      { type: 'topic', value: 'ember' },
+    ]);
+    expect(extractPostTokens('https:// #ember')).toEqual([{ type: 'topic', value: 'ember' }]);
+  });
 });

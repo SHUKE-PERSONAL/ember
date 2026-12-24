@@ -681,12 +681,14 @@ describe('mentions, topics, and search', () => {
     });
 
     const older = await agent.post('/api/posts').send({
-      text: 'older #Ember post, with @search-user',
+      text: 'older #Ember post, with @search-user and https://example.com/#ember',
     });
     const newer = await agent.post('/api/posts').send({
       text: 'newer #ember post',
     });
     await agent.post('/api/posts').send({ text: '#embers is different' });
+    await agent.post('/api/posts').send({ text: 'https://example.com/@ada#ember' });
+    await agent.post('/api/posts').send({ text: 'https://example.com/#ember' });
 
     const topic = await agent.get('/api/topics/ember/posts');
     expect(topic.status).toBe(200);

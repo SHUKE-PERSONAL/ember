@@ -163,3 +163,68 @@ describe('PostItem reply line', () => {
     expect(link?.getAttribute('href')).toBe('/posts/parent%2Fid');
   });
 });
+
+describe('PostItem fold', () => {
+  let root: Root | undefined;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+  });
+
+  function render(item: Post) {
+    const container = document.createElement('div');
+    act(() => {
+      root = createRoot(container);
+      root.render(
+        <AuthProvider user={user} showAuth={vi.fn()}>
+          <PostItem post={item} onDeleted={vi.fn()} />
+        </AuthProvider>,
+      );
+    });
+    return container.querySelector('.body') as HTMLElement;
+  }
+
+  const asPost = (text: string): Post => ({ ...post, text });
+  const asRepost = (text: string): Post => ({
+    ...post,
+    text: '',
+    repostOfId: 'original-id',
+    repostOf: {
+      id: 'original-id',
+      text,
+      replyToId: null,
+      replyTo: null,
+      repostOfId: null,
+      createdAt: post.createdAt,
+      author: { id: 'other-id', handle: 'other', displayName: 'Other' },
+    },
+  });
+
+  // The emoji is one of the 140 characters but two UTF-16 units.
+  const lead = `😀${'x'.repeat(133)} `;
+
+  describe.each([['post', asPost], ['repost', asRepost]])('of a %s', (_, build) => {
+    it.each([
+      ['@shuke', '@shuk', '/@shuke'],
+      ['#embers', '#embe', '/topic/embers'],
+      ['https://example.com/a', 'https', 'https://example.com/a'],
+    ])('keeps the full target of %s across the cut', (token, shown, href) => {
+      const text = `${lead}${token} and @later`;
+      const body = render(build(text));
+
+      expect(body.firstChild?.textContent).toBe(lead);
+      expect(body.textContent).toBe(`${lead}${shown}…展开 / Show more`);
+      const links = [...body.querySelectorAll('a')];
+      expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([[shown, href]]);
+
+      act(() => body.querySelector('button')?.click());
+      expect(body.textContent).toBe(`${text}收起 / Show less`);
+      expect([...body.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([href, '/@later']);
+    });
+  });
+
+  it('does not fold a post of exactly 140 characters', () => {
+    const body = render(asPost(`${lead}@shuk`));
+    expect(body.textContent).toBe(`${lead}@shuk`);
+  });
+});
