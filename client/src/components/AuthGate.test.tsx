@@ -353,3 +353,95 @@ describe('AuthForm', () => {
     await vi.waitFor(() => expect(container.textContent).toBe('welcome'));
   });
 });
+
+describe('registration whose activation mail fails', () => {
+  const unverified = { ...user, emailVerifiedAt: null };
+  const created = 'Your account was created, but we could not send the activation email.';
+  let root: Root | undefined;
+  let container: HTMLDivElement;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    vi.restoreAllMocks();
+  });
+
+  const click = (text: string) => act(async () => {
+    Array.from(container.querySelectorAll('button'))
+      .find((button) => button.textContent === text)!.click();
+  });
+
+  // Registers through AuthGate. The first /api/me, on mount, finds no session.
+  async function registerWith(error: ApiError) {
+    vi.spyOn(api, 'register').mockRejectedValue(error);
+    container = document.createElement('div');
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<AuthGate>{() => <p>app</p>}</AuthGate>);
+    });
+    await click('Need an account? Register');
+    await act(async () => {
+      container.querySelector('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+  }
+
+  function mockMe() {
+    return vi.spyOn(api, 'me').mockRejectedValueOnce(new ApiError(401, 'not authenticated'));
+  }
+
+  const mailFailure = () => new ApiError(503, 'activation email unavailable');
+
+  it('offers the resend and replaces the failure text once a mail is sent', async () => {
+    mockMe().mockResolvedValueOnce(unverified);
+    const resend = vi.spyOn(api, 'resendActivation')
+      .mockRejectedValueOnce(mailFailure())
+      .mockResolvedValueOnce({ ...unverified, emailDelivery: 'sent' })
+      .mockRejectedValueOnce(new ApiError(429, 'activation resend throttled'));
+
+    await registerWith(mailFailure());
+    expect(container.querySelector('h2')?.textContent).toBe('Check your email');
+    expect(container.textContent).toContain(created);
+    expect(container.textContent).not.toMatch(/we sent|email sent/i);
+
+    await click('Resend activation email');
+    expect(container.textContent).toContain(created);
+    expect(container.querySelector('.error')?.textContent).toBe('activation email unavailable');
+    expect(container.textContent).not.toMatch(/we sent|email sent/i);
+
+    await click('Resend activation email');
+    expect(container.textContent).toContain(`We sent an activation link to ${user.email}.`);
+    expect(container.textContent).not.toContain(created);
+    expect(container.querySelector('.error')).toBeNull();
+
+    await click('Resend activation email');
+    expect(container.querySelector('.error')?.textContent).toBe('activation resend throttled');
+    expect(container.textContent).toContain(`We sent an activation link to ${user.email}.`);
+    expect(container.textContent).not.toContain(created);
+    expect(resend).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the form and points to login when the account cannot be loaded', async () => {
+    const me = mockMe().mockRejectedValueOnce(new Error('network down'));
+
+    await registerWith(mailFailure());
+
+    expect(me).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('h2')?.textContent).toBe('Create account');
+    expect(container.querySelector('.error')?.textContent).toBe(`${created} Log in to resend it.`);
+  });
+
+  it.each([
+    [409, 'handle or email already in use'],
+    [400, 'email must contain "@"'],
+    [429, 'too many registrations'],
+    [503, 'Service Unavailable'],
+  ])('keeps the message of a %i "%s" on the form', async (status, message) => {
+    const me = mockMe();
+
+    await registerWith(new ApiError(status, message));
+
+    expect(me).toHaveBeenCalledOnce();
+    expect(container.querySelector('h2')?.textContent).toBe('Create account');
+    expect(container.querySelector('.error')?.textContent).toBe(message);
+  });
+});

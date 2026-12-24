@@ -176,8 +176,9 @@ authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Respons
       select: { ...publicUser, sessionVersion: true },
     });
     const token = await issueActivationToken(user.id);
-    const emailDelivery = await sendActivationEmail(user.email, activationLink(token));
+    // Before the mail: if it fails, the signed-in user can still resend it.
     openSession(req, user.id, sessionVersion);
+    const emailDelivery = await sendActivationEmail(user.email, activationLink(token));
     return res.status(201).json({ ...user, emailDelivery });
   } catch (err) {
     if (err instanceof ActivationEmailUnavailableError) {

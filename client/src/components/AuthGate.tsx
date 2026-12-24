@@ -12,7 +12,7 @@ import {
   ApiError,
   errorMessage,
   onSignedOut,
-  type ActivationEmailResponse,
+  type RegisteredUser,
   type User,
 } from '../api';
 import { ForgotPasswordForm } from './PasswordReset';
@@ -56,7 +56,7 @@ export function AuthGate({
   const [showAuth, setShowAuth] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [activationPending, setActivationPending] = useState(false);
-  const [activationDelivery, setActivationDelivery] = useState<ActivationEmailResponse['emailDelivery'] | null>(null);
+  const [activationDelivery, setActivationDelivery] = useState<RegisteredUser['emailDelivery'] | null>(null);
 
   const openAuth = useCallback(() => setShowAuth(true), []);
   const browse = useCallback(() => {
@@ -126,13 +126,14 @@ export function AuthGate({
 
 function ActivationPending({
   user,
-  emailDelivery,
+  emailDelivery: registrationDelivery,
   logout,
 }: {
   user: User;
-  emailDelivery: ActivationEmailResponse['emailDelivery'];
+  emailDelivery: RegisteredUser['emailDelivery'];
   logout: () => void;
 }) {
+  const [emailDelivery, setEmailDelivery] = useState(registrationDelivery);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -143,6 +144,7 @@ function ActivationPending({
     setError(null);
     try {
       const response = await api.resendActivation();
+      setEmailDelivery(response.emailDelivery);
       setMessage(activationDeliveryMessage(response.emailDelivery));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'could not resend activation email');
@@ -167,13 +169,39 @@ function ActivationPending({
   );
 }
 
+// Creates the account. When only its activation mail failed, the account exists
+// and the server has signed the user in, so load it instead of failing. Match the
+// server's text too: a 503 from a proxy does not mean that an account exists.
+async function register(body: Parameters<typeof api.register>[0]): Promise<RegisteredUser> {
+  try {
+    return await api.register(body);
+  } catch (err) {
+    if (
+      !(err instanceof ApiError) ||
+      err.status !== 503 ||
+      err.message !== 'activation email unavailable'
+    ) {
+      throw err;
+    }
+    try {
+      return { ...(await api.me()), emailDelivery: 'failed' };
+    } catch {
+      throw new ApiError(
+        err.status,
+        `${activationDeliveryMessage('failed')} Log in to resend it.`,
+        err.body,
+      );
+    }
+  }
+}
+
 export function AuthForm({
   onAuthed,
   onRegistered,
   onBrowse,
 }: {
   onAuthed: (u: User) => void;
-  onRegistered?: (u: ActivationEmailResponse) => void;
+  onRegistered?: (u: RegisteredUser) => void;
   onBrowse?: () => void;
 }) {
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
@@ -190,7 +218,7 @@ export function AuthForm({
     setError(null);
     try {
       if (mode === 'register') {
-        const registered = await api.register({ handle, email, password });
+        const registered = await register({ handle, email, password });
         if (onRegistered) onRegistered(registered);
         else onAuthed(registered);
       } else {
