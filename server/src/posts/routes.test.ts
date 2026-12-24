@@ -72,6 +72,44 @@ describe('POST /api/posts', () => {
       .set('Authorization', `Bearer ${key.body.key}`)
       .send({ text: 'same note again', source: 'happynotes', externalId: '12345' });
     expect(duplicate.status).toBe(409);
+    expect(duplicate.body).toEqual({ error: 'source and externalId already exist' });
+
+    // The pair belongs to the account, so a second key of the same owner shares it.
+    const secondKey = await agent.post('/api/apikeys').send({ name: 'second integration' });
+    expect(secondKey.status).toBe(201);
+    const duplicateWithSecondKey = await request(app)
+      .post('/api/posts')
+      .set('Authorization', `Bearer ${secondKey.body.key}`)
+      .send({ text: 'same note, other key', source: 'happynotes', externalId: '12345' });
+    expect(duplicateWithSecondKey.status).toBe(409);
+    expect(duplicateWithSecondKey.body).toEqual({ error: 'source and externalId already exist' });
+
+    const stored = await prisma.post.findMany({ select: { id: true, text: true } });
+    expect(stored).toEqual([{ id: first.body.id, text: 'synced note' }]);
+  });
+
+  it('lets different accounts use the same source and externalId', async () => {
+    for (const handle of ['first-syncer', 'second-syncer']) {
+      const agent = request.agent(app);
+      const register = await registerAndVerify(agent, {
+        handle,
+        email: `${handle}@example.com`,
+        password: 'correct-horse',
+      });
+      const key = await agent.post('/api/apikeys').send({ name: 'sync' });
+      expect(key.status).toBe(201);
+
+      const created = await request(app)
+        .post('/api/posts')
+        .set('Authorization', `Bearer ${key.body.key}`)
+        .send({ text: `note from ${handle}`, source: 'happynotes', externalId: '1' });
+      expect(created.status).toBe(201);
+      expect(created.body).toMatchObject({
+        source: 'happynotes',
+        externalId: '1',
+        author: { id: register.body.id },
+      });
+    }
   });
 });
 
