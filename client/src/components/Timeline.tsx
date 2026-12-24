@@ -12,8 +12,9 @@ export const Timeline = forwardRef<TimelineHandle>(function Timeline(_props, ref
   const [posts, setPosts] = useState<Post[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
   useImperativeHandle(ref, () => ({
     prepend: (post) => setPosts((prev) => [post, ...prev]),
@@ -25,26 +26,27 @@ export const Timeline = forwardRef<TimelineHandle>(function Timeline(_props, ref
         setPosts(t.posts);
         setNextCursor(t.nextCursor);
       })
-      .catch(() => setError('could not load timeline'))
+      .catch(() => setLoadError('could not load timeline'))
       .finally(() => setLoading(false));
   }, []);
 
   const loadMore = async () => {
     if (!nextCursor) return;
     setLoadingMore(true);
+    setLoadMoreError(null);
     try {
       const t = await api.timeline(nextCursor);
       setPosts((prev) => [...prev, ...t.posts]);
       setNextCursor(t.nextCursor);
     } catch {
-      setError('could not load more');
+      setLoadMoreError('could not load more');
     } finally {
       setLoadingMore(false);
     }
   };
 
   if (loading) return <p className="muted">Loading timeline…</p>;
-  if (error) return <p className="error">{error}</p>;
+  if (loadError) return <p className="error">{loadError}</p>;
   if (posts.length === 0) {
     return <p className="muted empty">Nothing here yet. Write the first post.</p>;
   }
@@ -54,6 +56,7 @@ export const Timeline = forwardRef<TimelineHandle>(function Timeline(_props, ref
       {posts.map((p) => (
         <PostItem key={p.id} post={p} />
       ))}
+      {loadMoreError && <p className="error">{loadMoreError}</p>}
       {nextCursor && (
         <button type="button" className="load-more" onClick={loadMore} disabled={loadingMore}>
           {loadingMore ? 'Loading…' : 'Load more'}
