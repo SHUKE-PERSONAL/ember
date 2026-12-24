@@ -382,14 +382,21 @@ postsRouter.delete('/posts/:id/repost', requireAuth, asyncHandler(async (req: Re
   return res.json({ reposted: false });
 }));
 
+// Signed-in users get their own and followed authors' posts, or every post with
+// `scope=everyone`. Visitors get every post either way.
 postsRouter.get('/timeline', asyncHandler(async (req: Request, res: Response) => {
   const userId = req.session.userId ?? null;
+
+  const { scope } = req.query;
+  if (scope !== undefined && scope !== 'everyone') {
+    return res.status(400).json({ error: 'invalid scope' });
+  }
 
   const pageRequest = parsePage(req, res);
   if (!pageRequest) return;
   const { limit, after } = pageRequest;
 
-  const authorIds = userId
+  const authorIds = userId && scope !== 'everyone'
     ? [
       userId,
       ...(await prisma.follow.findMany({

@@ -292,6 +292,8 @@ export const api = {
     request<RepostState>(`/api/posts/${encodeURIComponent(id)}/repost`, { method: 'DELETE' }),
   timeline: (cursor?: string) =>
     request<Timeline>(`/api/timeline${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
+  everyoneTimeline: (cursor?: string) =>
+    request<Timeline>(`/api/timeline?scope=everyone${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
   topicPosts: (tag: string, cursor?: string) =>
     request<Timeline>(`/api/topics/${encodeURIComponent(tag)}/posts${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
   search: (query: string, cursor?: string) => {

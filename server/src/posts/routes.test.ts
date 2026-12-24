@@ -196,6 +196,99 @@ describe('anonymous browsing', () => {
   });
 });
 
+describe('timeline scope', () => {
+  async function signUp(handle: string) {
+    const agent = request.agent(app);
+    const registration = await registerAndVerify(agent, {
+      handle,
+      email: `${handle}@example.com`,
+      password: 'correct-horse',
+    });
+    return { agent, id: registration.body.id as string };
+  }
+
+  // Newest first: c and a by a stranger, b by the reader.
+  async function seed() {
+    const reader = await signUp('scope-reader');
+    const stranger = await signUp('scope-stranger');
+    await prisma.post.createMany({
+      data: [
+        { id: 'c', authorId: stranger.id, second: 3 },
+        { id: 'b', authorId: reader.id, second: 2 },
+        { id: 'a', authorId: stranger.id, second: 1 },
+      ].map(({ second, ...row }) => ({
+        ...row,
+        text: `post ${row.id}`,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, second)),
+      })),
+    });
+    return { reader, stranger };
+  }
+
+  const idsOf = (res: request.Response) => res.body.posts.map((post: { id: string }) => post.id);
+
+  it('lists everyone with the viewer\'s own state and keeps the default list', async () => {
+    const { reader, stranger } = await seed();
+    expect((await reader.agent.post('/api/posts/a/like')).status).toBe(200);
+    expect((await stranger.agent.post('/api/posts/c/like')).status).toBe(200);
+    // Stored directly so its time, and so its place in the list, is fixed.
+    await prisma.post.create({
+      data: {
+        id: 'r',
+        authorId: reader.id,
+        text: '',
+        repostOfId: 'a',
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 4)),
+      },
+    });
+
+    const everyone = await reader.agent.get('/api/timeline?scope=everyone');
+    expect(everyone.status).toBe(200);
+    expect(idsOf(everyone)).toEqual(['r', 'c', 'b', 'a']);
+    expect(everyone.body.nextCursor).toBeNull();
+    expect(everyone.body.posts[1]).toMatchObject({ likeCount: 1, liked: false, reposted: false });
+    expect(everyone.body.posts[3]).toMatchObject({ likeCount: 1, liked: true, reposted: true });
+
+    const byDefault = await reader.agent.get('/api/timeline');
+    expect(byDefault.status).toBe(200);
+    expect(idsOf(byDefault)).toEqual(['r', 'b']);
+  });
+
+  it('pages through everyone\'s posts', async () => {
+    const { reader } = await seed();
+    const page = (cursor?: string) => reader.agent
+      .get('/api/timeline')
+      .query({ scope: 'everyone', limit: 2, ...(cursor ? { cursor } : {}) });
+
+    const first = await page();
+    expect(idsOf(first)).toEqual(['c', 'b']);
+    expect(first.body.nextCursor).toEqual(expect.any(String));
+    const second = await page(first.body.nextCursor);
+    expect(idsOf(second)).toEqual(['a']);
+    expect(second.body.nextCursor).toBeNull();
+  });
+
+  it('gives visitors every post with or without the scope', async () => {
+    await seed();
+    for (const path of ['/api/timeline', '/api/timeline?scope=everyone']) {
+      const res = await request(app).get(path);
+      expect(res.status, path).toBe(200);
+      expect(idsOf(res), path).toEqual(['c', 'b', 'a']);
+    }
+  });
+
+  it('rejects any other scope', async () => {
+    const { agent } = await signUp('scope-reader');
+    for (const client of [agent, request(app)]) {
+      for (const query of ['scope=following', 'scope=', 'scope=everyone&scope=everyone']) {
+        const res = await client.get(`/api/timeline?${query}`);
+        expect(res.status, query).toBe(400);
+        expect(res.body, query).toEqual({ error: 'invalid scope' });
+      }
+    }
+  });
+});
+
 describe('email activation posting gate', () => {
   it('blocks post creation actions while leaving likes and follows available', async () => {
     const unverified = request.agent(app);
