@@ -88,6 +88,23 @@ describe('AuthForm', () => {
     container.remove();
   });
 
+  it('opens the reset request from the login form and comes back', async () => {
+    const container = document.createElement('div');
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<AuthForm onAuthed={vi.fn()} />);
+    });
+    const click = (text: string) => act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find((button) => button.textContent === text)!.click();
+    });
+
+    await click('Forgot password?');
+    expect(container.querySelector('h2')?.textContent).toBe('Reset your password');
+    await click('Back to log in');
+    expect(container.querySelector('h2')?.textContent).toBe('Log in');
+  });
+
   it('keeps registration handle and email inputs separate', async () => {
     const register = vi.spyOn(api, 'register').mockResolvedValue({
       ...user,

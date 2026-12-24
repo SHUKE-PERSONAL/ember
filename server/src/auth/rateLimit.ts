@@ -53,6 +53,8 @@ export function createAuthLimits() {
     loginFailures: new RateLimiter(10, 15 * MINUTE_MS),
     registrations: new RateLimiter(10, 60 * MINUTE_MS),
     emailChanges: new RateLimiter(1, MINUTE_MS),
+    passwordResetRequests: new RateLimiter(10, 60 * MINUTE_MS),
+    passwordResetMails: new RateLimiter(1, MINUTE_MS),
   };
 }
 

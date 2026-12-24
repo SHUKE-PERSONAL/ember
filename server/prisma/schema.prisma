@@ -33,6 +33,7 @@ model User {
   receivedMessages   Message[]           @relation("receivedMessages")
   apiKeys            ApiKey[]
   pendingEmailChange PendingEmailChange?
+  passwordReset      PasswordReset?
 }
 
 model ApiKey {
@@ -72,6 +73,15 @@ model PendingEmailChange {
   createdAt    DateTime @default(now())
 
   @@index([expiresAt])
+}
+
+model PasswordReset {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String   @unique
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 }
 
 model Post {

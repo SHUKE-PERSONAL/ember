@@ -22,6 +22,10 @@ export interface EmailChangeResponse {
   status: 'pending';
 }
 
+export interface PasswordResetResponse {
+  status: 'pending';
+}
+
 export function activationDeliveryMessage(delivery: ActivationEmailDelivery, email?: string) {
   if (delivery === 'logged') {
     return 'Activation link logged for development; check the server logs.';
@@ -239,6 +243,13 @@ export const api = {
     request<User>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   changePassword: (body: { currentPassword: string; newPassword: string }) =>
     request<void>('/api/auth/change-password', { method: 'POST', body: JSON.stringify(body) }),
+  requestPasswordReset: (email: string) =>
+    request<PasswordResetResponse>('/api/auth/request-password-reset', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (body: { token: string; newPassword: string }) =>
+    request<User>('/api/auth/reset-password', { method: 'POST', body: JSON.stringify(body) }),
   changeEmail: (body: { currentPassword: string; newEmail: string }) =>
     request<EmailChangeResponse>('/api/auth/change-email', {
       method: 'POST',

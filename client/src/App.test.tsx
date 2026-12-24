@@ -112,6 +112,35 @@ describe('activation route', () => {
     expect(container.textContent).toContain('invalid or expired activation token');
   });
 
+  it('opens the app signed in after a password reset and drops the token from the URL', async () => {
+    window.history.replaceState({}, '', '/reset-password?token=reset-token');
+    const resetPassword = vi.spyOn(api, 'resetPassword').mockResolvedValue(user);
+    const me = vi.spyOn(api, 'me').mockResolvedValue(user);
+    vi.spyOn(api, 'timeline').mockResolvedValue({ posts: [], nextCursor: null });
+    const container = document.createElement('div');
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<App />);
+    });
+    expect(me).not.toHaveBeenCalled();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      for (const input of container.querySelectorAll('input')) {
+        setter.call(input, 'new-horse');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    await act(async () => {
+      container.querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(resetPassword).toHaveBeenCalledWith({ token: 'reset-token', newPassword: 'new-horse' });
+    expect(window.location.pathname + window.location.search).toBe('/');
+    expect(container.querySelector('main.app')?.textContent).toContain('@writer');
+  });
+
   it('prompts anonymous visitors for auth on the messages route', async () => {
     window.history.replaceState({}, '', '/messages');
     vi.spyOn(api, 'me').mockRejectedValue(new Error('not authenticated'));

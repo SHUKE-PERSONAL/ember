@@ -12,11 +12,13 @@ import {
   ACTIVATION_TOKEN_TTL_MS,
   createVerificationToken,
   hashVerificationToken,
+  PASSWORD_RESET_TTL_MINUTES,
 } from './verification.js';
 import {
   ActivationEmailUnavailableError,
   sendEmailChangeEmail,
   sendActivationEmail,
+  sendPasswordResetEmail,
 } from '../mail/index.js';
 
 export const authRouter = Router();
@@ -67,6 +69,10 @@ function emailChangeLink(token: string) {
   return appLink('/confirm-email-change', token);
 }
 
+function passwordResetLink(token: string) {
+  return appLink('/reset-password', token);
+}
+
 async function issueActivationToken(userId: string) {
   const token = createVerificationToken();
   await prisma.$transaction([
@@ -97,6 +103,20 @@ async function issuePendingEmailChange(userId: string, pendingEmail: string) {
     });
   });
   return { pending, token };
+}
+
+async function issuePasswordReset(userId: string) {
+  const token = createVerificationToken();
+  const data = {
+    tokenHash: hashVerificationToken(token),
+    expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MINUTES * 60 * 1000),
+  };
+  await prisma.passwordReset.upsert({
+    where: { userId },
+    create: { userId, ...data },
+    update: data,
+  });
+  return { token, tokenHash: data.tokenHash };
 }
 
 authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Response) => {
@@ -393,6 +413,8 @@ authRouter.post('/auth/confirm-email-change', asyncHandler(async (req: Request, 
         },
         select: publicUser,
       });
+      // A reset link sent to the old address must not outlive the change.
+      await tx.passwordReset.deleteMany({ where: { userId: pending.userId } });
       return { status: 'confirmed' as const, user: confirmed };
     });
 
@@ -409,6 +431,81 @@ authRouter.post('/auth/confirm-email-change', asyncHandler(async (req: Request, 
     }
     throw err;
   }
+}));
+
+authRouter.post('/auth/request-password-reset', asyncHandler(async (req: Request, res: Response) => {
+  const { passwordResetRequests, passwordResetMails } = authLimits(req);
+  const retryAfterSeconds = passwordResetRequests.take(clientAddress(req));
+  if (retryAfterSeconds > 0) {
+    return tooManyRequests(res, 'too many password reset requests', retryAfterSeconds);
+  }
+
+  const { email } = req.body ?? {};
+  if (!isNonEmptyString(email)) {
+    return res.status(400).json({ error: 'email is required' });
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { email },
+    select: { id: true, email: true },
+  });
+  // An unknown email and a repeated request get the same answer as a sent mail.
+  // Check the wait before issuing a token, which would replace the link already sent.
+  if (user && passwordResetMails.take(user.id) === 0) {
+    try {
+      const { token, tokenHash } = await issuePasswordReset(user.id);
+      try {
+        await sendPasswordResetEmail(user.email, passwordResetLink(token));
+      } catch (err) {
+        // Matching the hash spares a newer token from a concurrent request.
+        await prisma.passwordReset.deleteMany({ where: { tokenHash } });
+        throw err;
+      }
+    } catch (err) {
+      passwordResetMails.release(user.id);
+      if (err instanceof ActivationEmailUnavailableError) {
+        return res.status(503).json({ error: 'password reset email unavailable' });
+      }
+      throw err;
+    }
+  }
+
+  return res.status(202).json({ status: 'pending' });
+}));
+
+authRouter.post('/auth/reset-password', asyncHandler(async (req: Request, res: Response) => {
+  const { token, newPassword } = req.body ?? {};
+  if (!isNonEmptyString(token) || !isNonEmptyString(newPassword)) {
+    return res.status(400).json({ error: 'token and newPassword are required' });
+  }
+
+  const tokenHash = hashVerificationToken(token);
+  const unexpired = () => ({ tokenHash, expiresAt: { gt: new Date() } });
+  const reset = await prisma.passwordReset.findFirst({
+    where: unexpired(),
+    select: { userId: true },
+  });
+  if (!reset) {
+    return res.status(400).json({ error: 'invalid or expired password reset token' });
+  }
+
+  const passwordHash = await hashPassword(newPassword);
+  const user = await prisma.$transaction(async (tx) => {
+    // Only one of several parallel requests can delete the row.
+    const consumed = await tx.passwordReset.deleteMany({ where: unexpired() });
+    if (consumed.count !== 1) return null;
+    return tx.user.update({
+      where: { id: reset.userId },
+      data: { passwordHash },
+      select: publicUser,
+    });
+  });
+  if (!user) {
+    return res.status(400).json({ error: 'invalid or expired password reset token' });
+  }
+
+  req.session.userId = user.id;
+  return res.json(user);
 }));
 
 authRouter.post('/auth/logout', (req: Request, res: Response) => {
