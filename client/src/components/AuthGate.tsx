@@ -14,6 +14,7 @@ import {
   type ActivationEmailResponse,
   type User,
 } from '../api';
+import { ForgotPasswordForm } from './PasswordReset';
 
 interface AuthContextValue {
   user: User | null;
@@ -169,7 +170,7 @@ export function AuthForm({
   onRegistered?: (u: ActivationEmailResponse) => void;
   onBrowse?: () => void;
 }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [handle, setHandle] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
@@ -196,6 +197,8 @@ export function AuthForm({
       setBusy(false);
     }
   };
+
+  if (mode === 'forgot') return <ForgotPasswordForm onBack={() => setMode('login')} />;
 
   return (
     <form className="auth" onSubmit={submit}>
@@ -238,6 +241,18 @@ export function AuthForm({
       >
         {mode === 'login' ? 'Need an account? Register' : 'Have an account? Log in'}
       </button>
+      {mode === 'login' && (
+        <button
+          type="button"
+          className="link"
+          onClick={() => {
+            setMode('forgot');
+            setError(null);
+          }}
+        >
+          Forgot password?
+        </button>
+      )}
       {onBrowse && (
         <button type="button" className="link" onClick={onBrowse}>
           Browse without an account

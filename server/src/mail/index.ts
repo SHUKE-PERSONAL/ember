@@ -1,4 +1,5 @@
 import { Resend } from 'resend';
+import { PASSWORD_RESET_TTL_MINUTES } from '../auth/verification.js';
 
 const DEFAULT_MAIL_FROM = 'noreply@mail.shukelabs.com';
 
@@ -30,6 +31,18 @@ function emailChangeMessage(link: string) {
     link,
     '',
     'This link expires in 24 hours.',
+  ].join('\n');
+}
+
+function passwordResetMessage(link: string) {
+  return [
+    'Someone asked to reset the password of your Ember account.',
+    '',
+    'Choose a new password by opening this link:',
+    link,
+    '',
+    `This link works once and expires in ${PASSWORD_RESET_TTL_MINUTES} minutes.`,
+    'If you did not ask for it, ignore this email. Your password stays the same.',
   ].join('\n');
 }
 
@@ -83,5 +96,15 @@ export function sendEmailChangeEmail(to: string, link: string): Promise<Activati
     emailChangeMessage(link),
     link,
     'email change',
+  );
+}
+
+export function sendPasswordResetEmail(to: string, link: string): Promise<ActivationEmailDelivery> {
+  return sendMail(
+    to,
+    'Reset your Ember password',
+    passwordResetMessage(link),
+    link,
+    'password reset',
   );
 }

@@ -8,6 +8,7 @@ import { Timeline, type TimelineHandle } from './components/Timeline';
 import { Search } from './components/Search';
 import { Topic } from './components/Topic';
 import { Messages } from './components/Messages';
+import { ResetPasswordPage } from './components/PasswordReset';
 import { Settings } from './components/Settings';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import './styles.css';
@@ -17,7 +18,24 @@ export default function App() {
   if (confirmation) {
     return <ConfirmationPage kind={confirmation.kind} token={confirmation.token} />;
   }
+  if (/^\/reset-password\/?$/.test(window.location.pathname)) return <ResetPasswordRoute />;
   return <AuthenticatedApp />;
+}
+
+function ResetPasswordRoute() {
+  const [token] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '');
+  const [continueToApp, setContinueToApp] = useState(false);
+
+  if (continueToApp) return <AuthenticatedApp />;
+  return (
+    <ResetPasswordPage
+      token={token}
+      onDone={() => {
+        window.history.replaceState({}, '', '/');
+        setContinueToApp(true);
+      }}
+    />
+  );
 }
 
 function AuthenticatedApp() {

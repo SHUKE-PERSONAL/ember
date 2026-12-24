@@ -42,6 +42,7 @@ beforeEach(async () => {
   await prisma.follow.deleteMany();
   await prisma.emailVerification.deleteMany();
   await prisma.pendingEmailChange.deleteMany();
+  await prisma.passwordReset.deleteMany();
   await prisma.apiKey.deleteMany();
   await prisma.user.deleteMany();
 });
