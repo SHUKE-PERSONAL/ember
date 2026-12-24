@@ -100,6 +100,41 @@ describe('AuthForm', () => {
     container.remove();
   });
 
+  it('shows the server message for a rejected registration handle', async () => {
+    const message = 'handle must be 1-30 characters: letters, numbers, "_" or "-"';
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: message }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const onAuthed = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<AuthForm onAuthed={onAuthed} />);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button.link')?.click();
+    });
+    await act(async () => {
+      setInputValue(container.querySelector('input[placeholder="handle"]')!, 'j.doe');
+      setInputValue(container.querySelector('input[placeholder="email"]')!, 'j.doe@example.com');
+      setInputValue(container.querySelector('input[type="password"]')!, 'correct-horse');
+      container
+        .querySelector('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('.error')?.textContent).toBe(message);
+    });
+    expect(onAuthed).not.toHaveBeenCalled();
+    container.remove();
+  });
+
   it('allows an unverified logged-in session to browse the app', async () => {
     const unverified = { ...user, emailVerifiedAt: null };
     vi.spyOn(api, 'me').mockResolvedValue(unverified);

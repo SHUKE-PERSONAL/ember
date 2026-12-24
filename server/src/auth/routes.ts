@@ -6,6 +6,7 @@ import { asyncHandler } from '../util/asyncHandler.js';
 import { publicUser } from './publicUser.js';
 import { requireApiKeyWhenPresented } from './apiKey.js';
 import { requireAuth } from './requireAuth.js';
+import { VALID_TOKEN_VALUE } from '../posts/tokens.js';
 import {
   ACTIVATION_TOKEN_TTL_MS,
   createVerificationToken,
@@ -20,10 +21,17 @@ import {
 export const authRouter = Router();
 
 const RESEND_COOLDOWN_MS = 60 * 1000;
+const MAX_HANDLE_LENGTH = 30;
 const resendAtByUser = new Map<string, number>();
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0;
+}
+
+// Handles use the @mention character set, which has no "@". Requiring one in
+// every email keeps a login identifier from matching both columns.
+function isValidHandle(handle: string) {
+  return VALID_TOKEN_VALUE.test(handle) && [...handle].length <= MAX_HANDLE_LENGTH;
 }
 
 function appLink(path: string, token: string) {
@@ -72,9 +80,18 @@ async function issuePendingEmailChange(userId: string, pendingEmail: string) {
 }
 
 authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Response) => {
-  const { handle, displayName, email, password, bio } = req.body ?? {};
-  if (!isNonEmptyString(handle) || !isNonEmptyString(email) || !isNonEmptyString(password)) {
+  const { handle: rawHandle, displayName, email, password, bio } = req.body ?? {};
+  if (!isNonEmptyString(rawHandle) || !isNonEmptyString(email) || !isNonEmptyString(password)) {
     return res.status(400).json({ error: 'handle, email, and password are required' });
+  }
+  const handle = rawHandle.trim();
+  if (!isValidHandle(handle)) {
+    return res.status(400).json({
+      error: `handle must be 1-${MAX_HANDLE_LENGTH} characters: letters, numbers, "_" or "-"`,
+    });
+  }
+  if (!email.includes('@')) {
+    return res.status(400).json({ error: 'email must contain "@"' });
   }
 
   try {
@@ -181,9 +198,11 @@ authRouter.post('/auth/login', asyncHandler(async (req: Request, res: Response) 
     return res.status(400).json({ error: 'identifier and password are required' });
   }
 
-  const user = await prisma.user.findFirst({
-    where: { OR: [{ email: identifier }, { handle: identifier }] },
-  });
+  // Email first: accounts older than the handle rule may have another user's
+  // email as their handle.
+  const user =
+    (await prisma.user.findUnique({ where: { email: identifier } })) ??
+    (await prisma.user.findUnique({ where: { handle: identifier } }));
   if (!user || !(await verifyPassword(password, user.passwordHash))) {
     return res.status(401).json({ error: 'invalid credentials' });
   }
@@ -223,6 +242,9 @@ authRouter.post('/auth/change-email', requireAuth, asyncHandler(async (req: Requ
   const { currentPassword, newEmail } = req.body ?? {};
   if (!isNonEmptyString(currentPassword) || !isNonEmptyString(newEmail)) {
     return res.status(400).json({ error: 'currentPassword and newEmail are required' });
+  }
+  if (!newEmail.includes('@')) {
+    return res.status(400).json({ error: 'newEmail must contain "@"' });
   }
 
   const userId = req.session.userId!;
