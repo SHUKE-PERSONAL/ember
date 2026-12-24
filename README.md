@@ -36,6 +36,8 @@ origin.
 
 Open http://localhost:5173 to browse publicly. Register and activate an account
 when you want to post, reply, like, repost, follow, or use Messages.
+The Messages link on the home page shows how many messages are unread, counted
+when the page opens.
 Signed-in users can open Settings from the main navigation to change their
 password or request an email change without ending the current session, or
 manage API keys for external agents. "Forgot password?" on the login form emails

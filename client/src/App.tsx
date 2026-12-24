@@ -119,7 +119,7 @@ function AppShell({
         <h1>Ember</h1>
         <div className="who">
           <a href="/search">Search</a>
-          <a href="/messages">Messages</a>
+          <MessagesLink key={user?.id} signedIn={user !== null} />
           {user ? (
             <>
               <a href="/settings">Settings</a>
@@ -147,6 +147,27 @@ function AppShell({
       <Timeline ref={timeline} />
     </main>
   );
+}
+
+// Reads the unread total once per mount; the caller keys it by user so logging
+// out drops the count. The count is a hint, so a failed request shows no error.
+function MessagesLink({ signedIn }: { signedIn: boolean }) {
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    let active = true;
+    api.messages()
+      .then(({ conversations }) => {
+        if (active) setUnread(conversations.reduce((total, { unreadCount }) => total + unreadCount, 0));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [signedIn]);
+
+  return <a href="/messages">{unread > 0 ? `Messages (${unread})` : 'Messages'}</a>;
 }
 
 // Activates the account. Links are single-use, so opening one again fails even
