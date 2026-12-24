@@ -201,6 +201,23 @@ describe('POST /api/auth/reset-password', () => {
     expect((await login('new-horse')).status).toBe(200);
   });
 
+  it('keeps other sessions signed in and the verification time unchanged', async () => {
+    const emailVerifiedAt = new Date('2026-08-22T01:02:03.456Z');
+    await prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt } });
+    const other = request.agent(app);
+    expect((await other.post('/api/auth/login')
+      .send({ identifier: EMAIL, password: 'old-horse' })).status).toBe(200);
+    await requestReset();
+
+    const response = await reset(mailedToken());
+    expect(response.status).toBe(200);
+    expect(response.body.emailVerifiedAt).toBe(emailVerifiedAt.toISOString());
+
+    const me = await other.get('/api/me');
+    expect(me.status).toBe(200);
+    expect(me.body).toMatchObject({ id: userId, emailVerifiedAt: emailVerifiedAt.toISOString() });
+  });
+
   it('lets only one of two parallel uses succeed', async () => {
     await requestReset();
     const passwords = ['horse-one', 'horse-two'];
