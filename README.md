@@ -178,7 +178,7 @@ address that several people may share.
 - `GET /api/users/:handle` → public profile, follower/following counts, and viewer follow state
 - `GET /api/users/:handle/posts` → cursor-paginated posts authored by that user
 - `POST /api/users/:handle/follow` / `DELETE /api/users/:handle/follow` → follow or unfollow a user
-- `GET /api/topics/:tag/posts` → cursor-paginated posts containing a topic tag, newest first
+- `GET /api/topics/:tag/posts` → cursor-paginated posts containing a topic tag, newest first; a `#` inside a web address does not count as a topic
 - `GET /api/search?q=` → matching posts and users for a search query
 - `GET /api/posts/:id` → a post and its direct replies; a repost id returns the original post and its replies
 - `DELETE /api/posts/:id` → permanently delete your own post or reply, with its likes, every repost of it, and those reposts' likes; returns `204 No Content`. Replies by others stay as standalone posts (`replyToId: null`). Another user's post returns 403; an unknown id or a repost id returns 404. Email activation is not required.
