@@ -260,7 +260,8 @@ button.more {
   margin-top: 1rem;
 }
 
-.settings-form input {
+.settings-form input,
+.settings-form textarea {
   box-sizing: border-box;
   width: 100%;
   font: inherit;

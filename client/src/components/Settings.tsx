@@ -13,6 +13,16 @@ export function Settings({ user, logout }: { user: User; logout: () => void }) {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [storedProfile, setStoredProfile] = useState({
+    displayName: user.displayName,
+    bio: user.bio ?? '',
+  });
+  const [displayName, setDisplayName] = useState(storedProfile.displayName);
+  const [bio, setBio] = useState(storedProfile.bio);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileMessage, setProfileMessage] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
   const [emailCurrentPassword, setEmailCurrentPassword] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [emailConfirmation, setEmailConfirmation] = useState('');
@@ -77,6 +87,32 @@ export function Settings({ user, logout }: { user: User; logout: () => void }) {
       setError(errorMessage(err, 'Could not change password.'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const submitProfile = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (profileBusy) return;
+    setProfileMessage(null);
+    setProfileError(null);
+
+    setProfileBusy(true);
+    try {
+      // Send only edited fields: an older value over today's limit is rejected
+      // if sent back, which would block saving the other field.
+      const updated = await api.updateMe({
+        ...(displayName !== storedProfile.displayName && { displayName }),
+        ...(bio !== storedProfile.bio && { bio }),
+      });
+      const stored = { displayName: updated.displayName, bio: updated.bio ?? '' };
+      setStoredProfile(stored);
+      setDisplayName(stored.displayName);
+      setBio(stored.bio);
+      setProfileMessage('Profile saved.');
+    } catch (err) {
+      setProfileError(errorMessage(err, 'Could not save profile.'));
+    } finally {
+      setProfileBusy(false);
     }
   };
 
@@ -223,6 +259,34 @@ export function Settings({ user, logout }: { user: User; logout: () => void }) {
           {busy ? 'Changing…' : 'Change password'}
         </button>
       </form>
+
+      <section className="profile-settings" aria-labelledby="profile-settings-heading">
+        <h3 id="profile-settings-heading">Profile</h3>
+        <form className="settings-form" onSubmit={submitProfile}>
+          <label htmlFor="display-name">Display name</label>
+          <input
+            id="display-name"
+            type="text"
+            value={displayName}
+            onChange={(event) => setDisplayName(event.target.value)}
+            readOnly={profileBusy}
+            autoComplete="name"
+          />
+          <label htmlFor="bio">Bio</label>
+          <textarea
+            id="bio"
+            rows={3}
+            value={bio}
+            onChange={(event) => setBio(event.target.value)}
+            readOnly={profileBusy}
+          />
+          {profileMessage && <p className="muted" role="status">{profileMessage}</p>}
+          {profileError && <p className="error" role="alert">{profileError}</p>}
+          <button type="submit" disabled={profileBusy}>
+            {profileBusy ? 'Saving…' : 'Save profile'}
+          </button>
+        </form>
+      </section>
 
       <section className="email-settings" aria-labelledby="email-settings-heading">
         <h3 id="email-settings-heading">Account email</h3>
