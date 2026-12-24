@@ -566,15 +566,16 @@ describe('POST /api/auth/register', () => {
     }
   });
 
-  it('returns the safe 503 response when the provider rejects registration mail', async () => {
+  it('signs the user in when the provider rejects registration mail, so they can resend it', async () => {
     const previousApiKey = process.env.RESEND_API_KEY;
     const previousNodeEnv = process.env.NODE_ENV;
     process.env.RESEND_API_KEY = 'resend-test-key';
     process.env.NODE_ENV = 'test';
     resendSend.mockRejectedValueOnce(new Error('provider request failed'));
 
+    const agent = request.agent(app);
     try {
-      const response = await request(app).post('/api/auth/register').send({
+      const response = await agent.post('/api/auth/register').send({
         handle: 'provider-failure-user',
         email: 'provider-failure-user@example.com',
         password: 'correct-horse',
@@ -588,6 +589,19 @@ describe('POST /api/auth/register', () => {
         select: { id: true },
       });
       expect(await prisma.emailVerification.count({ where: { userId: user.id } })).toBe(1);
+
+      const me = await agent.get('/api/me');
+      expect(me.status).toBe(200);
+      expect(me.body).toMatchObject({
+        id: user.id,
+        handle: 'provider-failure-user',
+        emailVerifiedAt: null,
+      });
+
+      resendSend.mockResolvedValueOnce({ data: { id: 'resent-email-id' }, error: null });
+      const resent = await agent.post('/api/auth/resend-activation');
+      expect(resent.status).toBe(200);
+      expect(resent.body.emailDelivery).toBe('sent');
     } finally {
       if (previousApiKey === undefined) delete process.env.RESEND_API_KEY;
       else process.env.RESEND_API_KEY = previousApiKey;

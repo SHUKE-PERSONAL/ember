@@ -18,6 +18,12 @@ export interface ActivationEmailResponse extends User {
   emailDelivery: ActivationEmailDelivery;
 }
 
+// 'failed' is client-side only: the account exists, but the server answered the
+// registration with 503 because it could not send the mail.
+export interface RegisteredUser extends User {
+  emailDelivery: ActivationEmailDelivery | 'failed';
+}
+
 export interface EmailChangeResponse {
   status: 'pending';
 }
@@ -26,7 +32,13 @@ export interface PasswordResetResponse {
   status: 'pending';
 }
 
-export function activationDeliveryMessage(delivery: ActivationEmailDelivery, email?: string) {
+export function activationDeliveryMessage(
+  delivery: RegisteredUser['emailDelivery'],
+  email?: string,
+) {
+  if (delivery === 'failed') {
+    return 'Your account was created, but we could not send the activation email.';
+  }
   if (delivery === 'logged') {
     return 'Activation link logged for development; check the server logs.';
   }
