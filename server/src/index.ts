@@ -10,6 +10,22 @@ import { assertMessageEncryptionKey } from './messages/crypto.js';
 import { messagesRouter } from './messages/routes.js';
 import { postsRouter } from './posts/routes.js';
 import { usersRouter } from './users/routes.js';
+import { rejectUnstorableText } from './util/rejectUnstorableText.js';
+
+// The status and message for an error that Express or its JSON parser blames on
+// the request, or null for any other error. `expose: false` marks a server fault
+// that carries a 4xx status, such as a missing client build.
+function requestError(err: unknown) {
+  const { status, type, expose } = (err ?? {}) as {
+    status?: unknown;
+    type?: unknown;
+    expose?: unknown;
+  };
+  if (typeof status !== 'number' || status < 400 || status > 499 || expose === false) return null;
+  if (type === 'entity.parse.failed') return { status, message: 'invalid JSON' };
+  if (status === 413) return { status, message: 'request too large' };
+  return { status, message: 'invalid request' };
+}
 
 // Builds the fully-configured Express app without binding a port, so tests can
 // drive it in-process with supertest. index.ts's tail composes this and listens.
@@ -50,6 +66,7 @@ export function createApp() {
     res.json({ status: 'ok' });
   });
 
+  app.use('/api', rejectUnstorableText);
   app.use('/api', loadSessionUser);
   app.use('/api', authRouter);
   app.use('/api', apiKeysRouter);
@@ -83,9 +100,15 @@ export function createApp() {
     });
   }
 
-  // Terminal error handler — turns unexpected errors into a 500 instead of a
-  // hung request. Must be registered after the routes and production serving.
+  // Terminal error handler — answers invalid requests with their 4xx status and
+  // turns unexpected errors into a 500 instead of a hung request. Must be
+  // registered after the routes and production serving.
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const invalid = requestError(err);
+    if (invalid) {
+      res.status(invalid.status).json({ error: invalid.message });
+      return;
+    }
     console.error('[ember] unhandled error', err);
     res.status(500).json({ error: 'internal server error' });
   });
