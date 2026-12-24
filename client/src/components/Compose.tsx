@@ -3,6 +3,7 @@ import {
   activationDeliveryMessage,
   api,
   ApiError,
+  getRetryAfterSeconds,
   type Post,
   type User,
 } from '../api';
@@ -99,10 +100,4 @@ export function Compose({ user, onPosted }: { user: User; onPosted: (post: Post)
       </div>
     </form>
   );
-}
-
-function getRetryAfterSeconds(body: unknown) {
-  if (typeof body !== 'object' || body === null) return null;
-  const value = (body as { retryAfterSeconds?: unknown }).retryAfterSeconds;
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }

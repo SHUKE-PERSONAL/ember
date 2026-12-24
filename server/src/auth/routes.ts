@@ -5,6 +5,7 @@ import { hashPassword, verifyPassword } from './password.js';
 import { asyncHandler } from '../util/asyncHandler.js';
 import { publicUser } from './publicUser.js';
 import { requireApiKeyWhenPresented } from './apiKey.js';
+import type { AuthLimits } from './rateLimit.js';
 import { requireAuth } from './requireAuth.js';
 import { VALID_TOKEN_VALUE } from '../posts/tokens.js';
 import {
@@ -23,6 +24,25 @@ export const authRouter = Router();
 const RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_HANDLE_LENGTH = 30;
 const resendAtByUser = new Map<string, number>();
+
+function authLimits(req: Request): AuthLimits {
+  return req.app.locals.authLimits;
+}
+
+function tooManyRequests(res: Response, error: string, retryAfterSeconds: number) {
+  return res.status(429).json({ error, retryAfterSeconds });
+}
+
+// req.ip follows the "trust proxy" setting. CF-Connecting-IP is not used: a
+// caller who reaches the origin directly can forge it.
+function clientAddress(req: Request) {
+  return req.ip ?? '';
+}
+
+// Hashed so that a long identifier cannot make a large key.
+function loginKey(req: Request, identifier: string) {
+  return hashVerificationToken(JSON.stringify([clientAddress(req), identifier]));
+}
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0;
@@ -80,6 +100,11 @@ async function issuePendingEmailChange(userId: string, pendingEmail: string) {
 }
 
 authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Response) => {
+  const retryAfterSeconds = authLimits(req).registrations.take(clientAddress(req));
+  if (retryAfterSeconds > 0) {
+    return tooManyRequests(res, 'too many registrations', retryAfterSeconds);
+  }
+
   const { handle: rawHandle, displayName, email, password, bio } = req.body ?? {};
   if (!isNonEmptyString(rawHandle) || !isNonEmptyString(email) || !isNonEmptyString(password)) {
     return res.status(400).json({ error: 'handle, email, and password are required' });
@@ -198,18 +223,32 @@ authRouter.post('/auth/login', asyncHandler(async (req: Request, res: Response) 
     return res.status(400).json({ error: 'identifier and password are required' });
   }
 
-  // Email first: accounts older than the handle rule may have another user's
-  // email as their handle.
-  const user =
-    (await prisma.user.findUnique({ where: { email: identifier } })) ??
-    (await prisma.user.findUnique({ where: { handle: identifier } }));
-  if (!user || !(await verifyPassword(password, user.passwordHash))) {
-    return res.status(401).json({ error: 'invalid credentials' });
+  // Count the attempt as a failure until the password proves correct.
+  const { loginFailures } = authLimits(req);
+  const key = loginKey(req, identifier);
+  const retryAfterSeconds = loginFailures.take(key);
+  if (retryAfterSeconds > 0) {
+    return tooManyRequests(res, 'too many failed logins', retryAfterSeconds);
   }
 
-  req.session.userId = user.id;
-  const { passwordHash: _passwordHash, ...safe } = user;
-  return res.json(safe);
+  try {
+    // Email first: accounts older than the handle rule may have another user's
+    // email as their handle.
+    const user =
+      (await prisma.user.findUnique({ where: { email: identifier } })) ??
+      (await prisma.user.findUnique({ where: { handle: identifier } }));
+    if (!user || !(await verifyPassword(password, user.passwordHash))) {
+      return res.status(401).json({ error: 'invalid credentials' });
+    }
+
+    loginFailures.clear(key);
+    req.session.userId = user.id;
+    const { passwordHash: _passwordHash, ...safe } = user;
+    return res.json(safe);
+  } catch (err) {
+    loginFailures.release(key);
+    throw err;
+  }
 }));
 
 authRouter.post('/auth/change-password', requireAuth, asyncHandler(async (req: Request, res: Response) => {
@@ -271,16 +310,30 @@ authRouter.post('/auth/change-email', requireAuth, asyncHandler(async (req: Requ
     return res.status(409).json({ error: 'email already in use' });
   }
 
-  const { pending, token } = await issuePendingEmailChange(userId, newEmail);
+  // Check before issuing a token, which would invalidate the link already sent.
+  const { emailChanges } = authLimits(req);
+  const retryAfterSeconds = emailChanges.take(userId);
+  if (retryAfterSeconds > 0) {
+    return tooManyRequests(res, 'too many email changes', retryAfterSeconds);
+  }
+
   try {
-    await sendEmailChangeEmail(newEmail, emailChangeLink(token));
+    const { pending, token } = await issuePendingEmailChange(userId, newEmail);
+    try {
+      await sendEmailChangeEmail(newEmail, emailChangeLink(token));
+    } catch (err) {
+      if (err instanceof ActivationEmailUnavailableError) {
+        // Delete only this request's row. A concurrent replacement may already
+        // have installed a newer token for the same user.
+        await prisma.pendingEmailChange.deleteMany({
+          where: { id: pending.id, tokenHash: pending.tokenHash },
+        });
+      }
+      throw err;
+    }
   } catch (err) {
+    emailChanges.release(userId);
     if (err instanceof ActivationEmailUnavailableError) {
-      // Delete only this request's row. A concurrent replacement may already
-      // have installed a newer token for the same user.
-      await prisma.pendingEmailChange.deleteMany({
-        where: { id: pending.id, tokenHash: pending.tokenHash },
-      });
       return res.status(503).json({ error: 'activation email unavailable' });
     }
     throw err;

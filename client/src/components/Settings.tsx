@@ -1,9 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, ApiError, type ApiKeyMetadata, type CreateApiKeyInput, type User } from '../api';
-
-function errorMessage(error: unknown, fallback: string) {
-  return error instanceof ApiError ? error.message : fallback;
-}
+import { api, errorMessage, type ApiKeyMetadata, type CreateApiKeyInput, type User } from '../api';
 
 function formatDate(value: string | null) {
   return value ? new Date(value).toLocaleString() : 'Never';

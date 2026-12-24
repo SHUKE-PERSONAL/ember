@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const resendSend = vi.hoisted(() => vi.fn());
 
@@ -14,9 +14,21 @@ import { createApp } from '../index.js';
 import { hashPassword } from './password.js';
 import { hashVerificationToken } from './verification.js';
 
-const app = createApp();
+// A fresh app per test starts with empty registration and login limits.
+let app: ReturnType<typeof createApp>;
+beforeEach(() => {
+  app = createApp();
+});
+
+// Moves the clock past the wait between two email changes. Only Date is faked:
+// Prisma and supertest need real timers.
+function passEmailChangeWait() {
+  const later = Date.now() + 60 * 1000;
+  vi.useFakeTimers({ toFake: ['Date'], now: later });
+}
 
 afterEach(() => {
+  vi.useRealTimers();
   resendSend.mockReset();
   vi.restoreAllMocks();
 });
@@ -756,6 +768,7 @@ describe('email change', () => {
       emailVerifiedAt: new Date(verifiedAt),
     });
 
+    passEmailChangeWait();
     const second = await requestEmailChangeAndGetToken(agent, {
       currentPassword: 'correct-horse',
       newEmail: 'email-change-final@example.com',
@@ -803,6 +816,7 @@ describe('email change', () => {
     expect(newLogin.status).toBe(200);
     expect(newLogin.body.passwordHash).toBeUndefined();
 
+    passEmailChangeWait();
     const raceRequest = await requestEmailChangeAndGetToken(agent, {
       currentPassword: 'correct-horse',
       newEmail: 'email-change-race@example.com',
@@ -911,6 +925,7 @@ describe('email change', () => {
     expect(await prisma.pendingEmailChange.count({ where: { userId: registration.body.id } }))
       .toBe(0);
 
+    passEmailChangeWait();
     const conflictingRequest = await requestEmailChangeAndGetToken(agent, {
       currentPassword: 'correct-horse',
       newEmail: 'email-change-conflict@example.com',
@@ -930,6 +945,7 @@ describe('email change', () => {
       select: { email: true, emailVerifiedAt: true },
     })).toEqual({ email: 'email-change-token-old@example.com', emailVerifiedAt: null });
 
+    passEmailChangeWait();
     const finalRequest = await requestEmailChangeAndGetToken(agent, {
       currentPassword: 'correct-horse',
       newEmail: 'email-change-token-final@example.com',

@@ -10,6 +10,7 @@ import {
   activationDeliveryMessage,
   api,
   ApiError,
+  errorMessage,
   type ActivationEmailResponse,
   type User,
 } from '../api';
@@ -190,7 +191,7 @@ export function AuthForm({
         onAuthed(authenticated);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'something went wrong');
+      setError(errorMessage(err, 'something went wrong'));
     } finally {
       setBusy(false);
     }

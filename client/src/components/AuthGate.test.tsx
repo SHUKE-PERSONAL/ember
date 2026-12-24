@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, type ActivationEmailResponse } from '../api';
+import { api, ApiError, type ActivationEmailResponse } from '../api';
 import { AuthForm, AuthGate } from './AuthGate';
 
 const user = {
@@ -56,6 +56,35 @@ describe('AuthForm', () => {
 
     expect(login).toHaveBeenCalledWith({ identifier: 'login-user', password: 'correct-horse' });
     expect(onAuthed).toHaveBeenCalledWith(user);
+    container.remove();
+  });
+
+  it.each([
+    ['login', 840, 'Too many requests. Try again in 14 minutes.'],
+    ['register', 3541, 'Too many requests. Try again in 60 minutes.'],
+  ] as const)('shows how long to wait when %s is limited', async (method, retryAfterSeconds, text) => {
+    vi.spyOn(api, method).mockRejectedValue(
+      new ApiError(429, 'server text', { error: 'server text', retryAfterSeconds }),
+    );
+    const container = document.createElement('div');
+    document.body.append(container);
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<AuthForm onAuthed={vi.fn()} />);
+    });
+    if (method === 'register') {
+      const toggle = Array.from(container.querySelectorAll('button'))
+        .find((button) => button.textContent === 'Need an account? Register');
+      await act(async () => toggle?.click());
+    }
+
+    await act(async () => {
+      container.querySelector('form')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(api[method]).toHaveBeenCalledOnce();
+    expect(container.querySelector('.error')?.textContent).toBe(text);
     container.remove();
   });
 
