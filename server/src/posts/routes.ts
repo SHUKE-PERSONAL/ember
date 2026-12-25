@@ -277,30 +277,49 @@ postsRouter.get('/posts/:id', asyncHandler(async (req: Request, res: Response) =
   });
 }));
 
-postsRouter.delete('/posts/:id', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  const { id } = req.params;
-  const status = await prisma.$transaction(async (tx) => {
+// Deletes a post with its likes, its reposts and their likes. `apiPostsOnly`
+// refuses a post without a source, which only the API-key create route sets.
+async function deletePost(
+  id: string,
+  userId: string,
+  res: Response,
+  { apiPostsOnly }: { apiPostsOnly: boolean },
+) {
+  const refusal = await prisma.$transaction(async (tx) => {
     // The lock holds off new likes, replies and reposts of this post until the
     // delete commits. A repost slipping in between would outlive the original
     // as an empty post, because repostOfId is ON DELETE SET NULL.
     await tx.$queryRaw`SELECT "id" FROM "Post" WHERE "id" = ${id} FOR UPDATE`;
     const post = await tx.post.findUnique({
       where: { id },
-      select: { authorId: true, repostOfId: true },
+      select: { authorId: true, repostOfId: true, source: true },
     });
-    if (!post || post.repostOfId) return 404;
-    if (post.authorId !== req.userId) return 403;
+    if (!post || post.repostOfId) return { status: 404, error: 'post not found' };
+    if (post.authorId !== userId) {
+      return { status: 403, error: 'you can only delete your own posts' };
+    }
+    if (apiPostsOnly && post.source === null) {
+      return { status: 403, error: 'an API key can only delete posts created through the API' };
+    }
 
     await tx.like.deleteMany({ where: { post: { OR: [{ id }, { repostOfId: id }] } } });
     await tx.post.deleteMany({ where: { repostOfId: id } });
     await tx.post.delete({ where: { id } });
-    return 204;
+    return null;
   });
 
-  if (status === 404) return res.status(404).json({ error: 'post not found' });
-  if (status === 403) return res.status(403).json({ error: 'you can only delete your own posts' });
+  if (refusal) return res.status(refusal.status).json({ error: refusal.error });
   return res.status(204).end();
-}));
+}
+
+// A leaked key must not be able to erase what its owner wrote by hand.
+postsRouter.delete('/posts/:id', requireApiKeyWhenPresented, asyncHandler((req: Request, res: Response) => (
+  deletePost(req.params.id, req.apiKeyUserId!, res, { apiPostsOnly: true })
+)));
+
+postsRouter.delete('/posts/:id', requireAuth, asyncHandler((req: Request, res: Response) => (
+  deletePost(req.params.id, req.userId!, res, { apiPostsOnly: false })
+)));
 
 postsRouter.post('/posts/:id/reply', requireAuth, asyncHandler(async (req: Request, res: Response) => {
   if (!(await assertPostingAllowed(req.userId!, res))) return;
