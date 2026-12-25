@@ -1,18 +1,21 @@
 import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../db.js';
 
-export function openSession(req: Request, userId: string, sessionVersion: number) {
+// Signs the user in under a new session id. The request's earlier session is
+// deleted, so a copy of its cookie is worth nothing.
+export async function openSession(req: Request, userId: string, sessionVersion: number) {
+  await new Promise<void>((resolve, reject) => {
+    req.session.regenerate((err) => (err ? reject(err) : resolve()));
+  });
+  // regenerate has replaced req.session.
   req.session.userId = userId;
   req.session.sessionVersion = sessionVersion;
 }
 
 // Sets req.userId when the session was opened at the user's current
 // sessionVersion; a password change or reset raises that version. Sessions
-// without a stored version predate the field and count as version 0.
-//
-// An ended session is ignored, not cleared: a request that overlaps a password
-// change can see the new version next to the old session, and saving a cleared
-// session then would sign out the one that made the change.
+// without a stored version predate the field and count as version 0. An ended
+// session is ignored and left to expire.
 export function loadSessionUser(req: Request, _res: Response, next: NextFunction) {
   const { userId, sessionVersion = 0 } = req.session;
   if (!userId) {

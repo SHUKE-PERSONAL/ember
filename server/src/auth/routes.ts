@@ -177,7 +177,7 @@ authRouter.post('/auth/register', asyncHandler(async (req: Request, res: Respons
     });
     const token = await issueActivationToken(user.id);
     // Before the mail: if it fails, the signed-in user can still resend it.
-    openSession(req, user.id, sessionVersion);
+    await openSession(req, user.id, sessionVersion);
     const emailDelivery = await sendActivationEmail(user.email, activationLink(token));
     return res.status(201).json({ ...user, emailDelivery });
   } catch (err) {
@@ -293,7 +293,7 @@ authRouter.post('/auth/login', asyncHandler(async (req: Request, res: Response) 
 
     loginFailures.clear(key);
     const { passwordHash: _passwordHash, sessionVersion, ...safe } = user;
-    openSession(req, user.id, sessionVersion);
+    await openSession(req, user.id, sessionVersion);
     return res.json(safe);
   } catch (err) {
     loginFailures.release(key);
@@ -325,7 +325,7 @@ authRouter.post('/auth/change-password', requireAuth, asyncHandler(async (req: R
     data: { passwordHash: await hashPassword(newPassword), sessionVersion: { increment: 1 } },
     select: { sessionVersion: true },
   });
-  openSession(req, userId, sessionVersion);
+  await openSession(req, userId, sessionVersion);
   return res.status(204).end();
 }));
 
@@ -530,7 +530,7 @@ authRouter.post('/auth/reset-password', asyncHandler(async (req: Request, res: R
   }
 
   const { sessionVersion, ...user } = updated;
-  openSession(req, user.id, sessionVersion);
+  await openSession(req, user.id, sessionVersion);
   return res.json(user);
 }));
 
