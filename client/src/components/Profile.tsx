@@ -110,7 +110,7 @@ export function Profile({
 
       <section className="profile-card" aria-labelledby="profile-name">
         <div className="profile-heading">
-          <div>
+          <div className="profile-name">
             <h2 id="profile-name">{profile.displayName}</h2>
             <p className="muted">@{profile.handle}</p>
           </div>
