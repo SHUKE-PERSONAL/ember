@@ -1068,4 +1068,117 @@ describe('DELETE /api/posts/:id', () => {
       }
     }
   });
+
+  describe('with an API key', () => {
+    async function createKey(agent: Agent, name = 'sync') {
+      const created = await agent.post('/api/apikeys').send({ name });
+      expect(created.status).toBe(201);
+      return created.body as { id: string; key: string };
+    }
+
+    const postWithKey = (key: string, externalId = '1') => request(app)
+      .post('/api/posts')
+      .set('Authorization', `Bearer ${key}`)
+      .send({ text: 'synced note', source: 'happynotes', externalId });
+
+    async function createPostWithKey(key: string, externalId?: string) {
+      const created = await postWithKey(key, externalId);
+      expect(created.status).toBe(201);
+      return created.body.id as string;
+    }
+
+    const deleteWithKey = (key: string, id: string) => request(app)
+      .delete(`/api/posts/${id}`)
+      .set('Authorization', `Bearer ${key}`);
+
+    it('deletes a post the key created, for an unverified owner too, and keeps replies by others', async () => {
+      const author = await signUp('delete-author');
+      const other = await signUp('delete-other');
+      const { key } = await createKey(author.agent);
+      const postId = await createPostWithKey(key);
+      const keptId = await createPostWithKey(key, '2');
+      await other.agent.post(`/api/posts/${keptId}/like`);
+      await other.agent.post(`/api/posts/${postId}/like`);
+      const reply = await other.agent.post(`/api/posts/${postId}/reply`).send({ text: 'my answer' });
+      const repost = await other.agent.post(`/api/posts/${postId}/repost`);
+      await prisma.like.create({ data: { userId: author.id, postId: repost.body.post.id } });
+      expect(await prisma.post.count()).toBe(4);
+      expect(await prisma.like.count()).toBe(3);
+      await prisma.user.update({ where: { id: author.id }, data: { emailVerifiedAt: null } });
+
+      expect((await deleteWithKey(key, postId)).status).toBe(204);
+
+      const { posts, likes } = await snapshot();
+      expect(posts.map((post) => post.id).sort()).toEqual([keptId, reply.body.id].sort());
+      expect(posts.find((post) => post.id === reply.body.id)).toMatchObject({
+        text: 'my answer',
+        replyToId: null,
+      });
+      expect(likes.map((like) => like.postId)).toEqual([keptId]);
+    });
+
+    it('lets another key of the owner delete the post and frees its external identity', async () => {
+      const author = await signUp('delete-author');
+      const first = await createKey(author.agent, 'first');
+      const second = await createKey(author.agent, 'second');
+      const postId = await createPostWithKey(first.key);
+      expect((await postWithKey(first.key)).status).toBe(409);
+
+      expect((await deleteWithKey(second.key, postId)).status).toBe(204);
+
+      const again = await postWithKey(first.key);
+      expect(again.status).toBe(201);
+      expect(await prisma.post.findMany({ select: { id: true } })).toEqual([{ id: again.body.id }]);
+    });
+
+    it('refuses hand-written and foreign posts, and unknown or repost ids, without changing data', async () => {
+      const author = await signUp('delete-author');
+      const other = await signUp('delete-other');
+      const { key } = await createKey(author.agent);
+      const otherKey = await createKey(other.agent);
+      const handWrittenId = await createPost(author.agent, 'written by hand');
+      const syncedId = await createPostWithKey(key);
+      const foreignId = await createPostWithKey(otherKey.key);
+      await other.agent.post(`/api/posts/${handWrittenId}/like`);
+      const repost = await author.agent.post(`/api/posts/${syncedId}/repost`);
+      const before = await snapshot();
+      expect(before.posts).toHaveLength(4);
+      expect(before.likes).toHaveLength(1);
+
+      const handWritten = await deleteWithKey(key, handWrittenId);
+      expect(handWritten.status).toBe(403);
+      expect(handWritten.body).toEqual({ error: 'an API key can only delete posts created through the API' });
+      const foreign = await deleteWithKey(key, foreignId);
+      expect(foreign.status).toBe(403);
+      expect(foreign.body).toEqual({ error: 'you can only delete your own posts' });
+      expect((await deleteWithKey(key, 'no-such-post')).status).toBe(404);
+      expect((await deleteWithKey(key, repost.body.post.id)).status).toBe(404);
+
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('rejects an invalid, expired or revoked key even with the owner\'s session', async () => {
+      const author = await signUp('delete-author');
+      const expired = await createKey(author.agent, 'expired');
+      const revoked = await createKey(author.agent, 'revoked');
+      const postId = await createPostWithKey(expired.key);
+      await prisma.apiKey.update({
+        where: { id: expired.id },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+      expect((await author.agent.delete(`/api/apikeys/${revoked.id}`)).status).toBe(204);
+      const before = await snapshot();
+      expect(before.posts).toHaveLength(1);
+
+      for (const key of ['not-a-real-key', expired.key, revoked.key]) {
+        const res = await author.agent.delete(`/api/posts/${postId}`).set('Authorization', `Bearer ${key}`);
+        expect(res.status).toBe(401);
+        expect(res.body).toEqual({ error: 'invalid API key' });
+      }
+      expect(await snapshot()).toEqual(before);
+
+      // The cookie alone would have been enough.
+      expect((await author.agent.delete(`/api/posts/${postId}`)).status).toBe(204);
+    });
+  });
 });
