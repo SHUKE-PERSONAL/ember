@@ -152,7 +152,7 @@ function ConversationList({ conversations }: { conversations: MessageConversatio
           key={conversation.participant.id}
           href={`/messages/${encodeURIComponent(conversation.participant.handle)}`}
         >
-          <span>
+          <span className="conversation-name">
             <strong>{conversation.participant.displayName}</strong>{' '}
             <span className="muted">@{conversation.participant.handle}</span>
           </span>
