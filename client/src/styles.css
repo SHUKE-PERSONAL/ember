@@ -539,6 +539,12 @@ button.more {
   margin-top: 3rem;
 }
 
+.session-ended {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1rem 1rem 0;
+}
+
 /* ANSI welcome screen */
 .bbs-landing {
   box-sizing: border-box;

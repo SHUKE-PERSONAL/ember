@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, type Post, type User } from '../api';
+import { clearDrafts } from '../lib/drafts';
 import { AuthProvider } from './AuthGate';
 import { PostDetail } from './PostDetail';
 
@@ -42,6 +43,7 @@ describe('PostDetail posting notices', () => {
 
   afterEach(() => {
     act(() => root?.unmount());
+    clearDrafts();
     vi.restoreAllMocks();
   });
 

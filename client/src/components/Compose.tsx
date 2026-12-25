@@ -7,6 +7,7 @@ import {
   type Post,
   type User,
 } from '../api';
+import { useDraft } from '../lib/drafts';
 import { graphemeCount, SOFT_LIMIT, MAX_GRAPHEMES } from '../lib/grapheme';
 
 // Compose box with a live grapheme counter. 140 is a soft hint (the counter
@@ -21,7 +22,7 @@ export function Compose({
   onPosted: (post: Post) => void;
   onUserChange: (user: User) => void;
 }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft(user.id, 'post');
   const [busy, setBusy] = useState(false);
   const [resendBusy, setResendBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

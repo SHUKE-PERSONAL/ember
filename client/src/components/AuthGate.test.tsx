@@ -309,7 +309,7 @@ describe('AuthForm', () => {
   });
 
   it.each([
-    ['not authenticated', 'public shell'],
+    ['not authenticated', 'Your session ended. Log in to continue.public shell'],
     ['invalid current password', 'signed in'],
   ])('after a 401 "%s" shows: %s', async (error, shown) => {
     vi.spyOn(api, 'me').mockResolvedValue(user);

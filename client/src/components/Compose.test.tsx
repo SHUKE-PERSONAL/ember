@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, type User } from '../api';
+import { clearDrafts } from '../lib/drafts';
 import { Compose } from './Compose';
 
 const user: User = {
@@ -27,6 +28,7 @@ describe('Compose', () => {
 
   afterEach(() => {
     act(() => root?.unmount());
+    clearDrafts();
     vi.restoreAllMocks();
   });
 

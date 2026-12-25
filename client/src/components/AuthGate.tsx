@@ -15,6 +15,7 @@ import {
   type RegisteredUser,
   type User,
 } from '../api';
+import { clearDrafts } from '../lib/drafts';
 import { ForgotPasswordForm } from './PasswordReset';
 
 interface AuthContextValue {
@@ -59,6 +60,7 @@ export function AuthGate({
   const [loading, setLoading] = useState(true);
   const [showAuth, setShowAuth] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  const [sessionEnded, setSessionEnded] = useState(false);
   const [activationPending, setActivationPending] = useState(false);
   const [activationDelivery, setActivationDelivery] = useState<RegisteredUser['emailDelivery'] | null>(null);
 
@@ -75,8 +77,10 @@ export function AuthGate({
       .finally(() => setLoading(false));
   }, []);
 
-  const showSignedOut = useCallback(() => {
+  // `ended` tells a session that ended by itself from a logout.
+  const showSignedOut = useCallback((ended: boolean) => {
     setUser(null);
+    setSessionEnded(ended);
     setShowAuth(false);
     setBrowsing(true);
     setActivationPending(false);
@@ -84,11 +88,15 @@ export function AuthGate({
   }, []);
 
   const logout = useCallback(() => {
-    api.logout().finally(showSignedOut);
+    // The page signs out even when the request fails.
+    api.logout().catch(() => {}).finally(() => {
+      clearDrafts();
+      showSignedOut(false);
+    });
   }, [showSignedOut]);
 
   // Only while signed in: a visitor's first 401 must not skip the welcome screen.
-  useEffect(() => (user ? onSignedOut(showSignedOut) : undefined), [user, showSignedOut]);
+  useEffect(() => (user ? onSignedOut(() => showSignedOut(true)) : undefined), [user, showSignedOut]);
 
   if (loading) return <p className="muted">Loading…</p>;
 
@@ -107,13 +115,13 @@ export function AuthGate({
     />
   );
 
+  let view: ReactNode;
   if (!user && showAuth) {
-    return authForm;
-  }
-  if (!user && !browsing && unauthenticated) return unauthenticated(openAuth, browse);
-  if (!user && !browsing) return authForm;
-  if (user && activationPending && !user.emailVerifiedAt) {
-    return (
+    view = authForm;
+  } else if (!user && !browsing) {
+    view = unauthenticated ? unauthenticated(openAuth, browse) : authForm;
+  } else if (user && activationPending && !user.emailVerifiedAt) {
+    view = (
       <ActivationPending
         user={user}
         emailDelivery={activationDelivery ?? 'sent'}
@@ -121,11 +129,20 @@ export function AuthGate({
         onUserChange={setUser}
       />
     );
+  } else {
+    view = (
+      <AuthProvider user={user} showAuth={openAuth}>
+        {children(user, logout, setUser)}
+      </AuthProvider>
+    );
   }
   return (
-    <AuthProvider user={user} showAuth={openAuth}>
-      {children(user, logout, setUser)}
-    </AuthProvider>
+    <>
+      {!user && sessionEnded && (
+        <p className="session-ended" role="status">Your session ended. Log in to continue.</p>
+      )}
+      {view}
+    </>
   );
 }
 
