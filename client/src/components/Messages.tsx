@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, type Message as MessageData, type MessageConversation, type User } from '../api';
+import { useDraft } from '../lib/drafts';
 
 export function Messages({
   handle,
@@ -13,7 +14,7 @@ export function Messages({
   const [conversations, setConversations] = useState<MessageConversation[]>([]);
   const [messages, setMessages] = useState<MessageData[]>([]);
   const [participant, setParticipant] = useState<MessageData['sender'] | null>(null);
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft(user.id, `message:${handle}`);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);

@@ -7,6 +7,7 @@ import {
   type Post,
   type User,
 } from '../api';
+import { useDraft } from '../lib/drafts';
 import { graphemeCount, MAX_GRAPHEMES, SOFT_LIMIT } from '../lib/grapheme';
 import { withoutPost } from '../lib/withoutPost';
 import { useAuth } from './AuthGate';
@@ -26,7 +27,7 @@ export function PostDetail({
   const { showAuth } = useAuth();
   const [post, setPost] = useState<Post | null>(null);
   const [replies, setReplies] = useState<Post[]>([]);
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft(user?.id, `reply:${id}`);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [resendBusy, setResendBusy] = useState(false);
