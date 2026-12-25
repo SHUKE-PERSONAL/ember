@@ -88,7 +88,8 @@ export function AuthGate({
   }, []);
 
   const logout = useCallback(() => {
-    api.logout().finally(() => {
+    // The page signs out even when the request fails.
+    api.logout().catch(() => {}).finally(() => {
       clearDrafts();
       showSignedOut(false);
     });

@@ -46,6 +46,7 @@ describe('a session that ends while the page is open', () => {
   // The server's side: who the session cookie belongs to, and what was sent.
   let session: User | null;
   let sent: { path: string; text: string }[];
+  let logoutFails: boolean;
 
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -56,6 +57,7 @@ describe('a session that ends while the page is open', () => {
     }
     if (path === '/api/auth/logout') {
       session = null;
+      if (logoutFails) return json({ error: 'not authenticated' }, 401);
       return new Response(null, { status: 204 });
     }
     if (method === 'GET' && path.startsWith('/api/timeline')) return json({ posts: [], nextCursor: null });
@@ -76,6 +78,7 @@ describe('a session that ends while the page is open', () => {
   beforeEach(() => {
     session = account('writer');
     sent = [];
+    logoutFails = false;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
       serve(String(input), init?.method ?? 'GET', init?.body ? JSON.parse(String(init.body)) : {}));
     container = document.createElement('div');
@@ -201,15 +204,18 @@ describe('a session that ends while the page is open', () => {
   });
 
   it.each([
-    ['a live session', true],
-    ['a session that had already ended', false],
-  ])('shows no notice after "Log out" of %s', async (_case, live) => {
+    ['succeeds', false],
+    ['finds the session ended', true],
+  ])('shows no notice and keeps no text when "Log out" %s', async (_case, fails) => {
+    logoutFails = fails;
     await open('/');
-    if (!live) session = null;
+    await type(box()!, TEXT);
     await click('Log out');
     expect(notice()).toBeUndefined();
     await openLogin();
     expect(notice()).toBeUndefined();
+    await logIn('writer');
+    expect(box()?.value).toBe('');
   });
 
   it('shows no notice to a visitor who had no session', async () => {
