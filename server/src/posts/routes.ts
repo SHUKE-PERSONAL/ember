@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { Router, type Request, type Response } from 'express';
 import { prisma } from '../db.js';
 import { asyncHandler } from '../util/asyncHandler.js';
-import { requireApiKeyWhenPresented } from '../auth/apiKey.js';
+import { requireApiKey, requireApiKeyWhenPresented } from '../auth/apiKey.js';
 import { requireAuth } from '../auth/requireAuth.js';
 import { publicAuthor } from '../auth/publicUser.js';
 import { graphemeCount, MAX_GRAPHEMES } from '../util/grapheme.js';
@@ -118,22 +118,30 @@ function postingCooldownSeconds() {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 0;
 }
 
-export async function assertPostingAllowed(userId: string, res: Response) {
+// Returns when the user activated their email, or answers the request with a
+// refusal and returns null.
+async function requireVerifiedEmail(userId: string, res: Response) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { emailVerifiedAt: true },
   });
   if (!user) {
     res.status(401).json({ error: 'not authenticated' });
-    return false;
+    return null;
   }
   if (!user.emailVerifiedAt) {
     res.status(403).json({ error: 'email not verified' });
-    return false;
+    return null;
   }
+  return user.emailVerifiedAt;
+}
+
+export async function assertPostingAllowed(userId: string, res: Response) {
+  const emailVerifiedAt = await requireVerifiedEmail(userId, res);
+  if (!emailVerifiedAt) return false;
 
   const cooldown = postingCooldownSeconds();
-  const elapsed = Math.max(0, Math.floor((Date.now() - user.emailVerifiedAt.getTime()) / 1000));
+  const elapsed = Math.max(0, Math.floor((Date.now() - emailVerifiedAt.getTime()) / 1000));
   const retryAfterSeconds = Math.max(0, cooldown - elapsed);
   if (retryAfterSeconds > 0) {
     res.status(403).json({ error: 'posting cooldown', retryAfterSeconds });
@@ -277,8 +285,31 @@ postsRouter.get('/posts/:id', asyncHandler(async (req: Request, res: Response) =
   });
 }));
 
-// Deletes a post with its likes, its reposts and their likes. `apiPostsOnly`
-// refuses a post without a source, which only the API-key create route sets.
+// Locks a post until the transaction ends and returns why the user may not
+// change it, or null if they may. `apiPostsOnly` refuses a post without a
+// source, which only the API-key create route sets.
+async function lockOwnPost(
+  tx: Prisma.TransactionClient,
+  id: string,
+  userId: string,
+  { action, apiPostsOnly }: { action: 'delete' | 'edit'; apiPostsOnly: boolean },
+) {
+  await tx.$queryRaw`SELECT "id" FROM "Post" WHERE "id" = ${id} FOR UPDATE`;
+  const post = await tx.post.findUnique({
+    where: { id },
+    select: { authorId: true, repostOfId: true, source: true },
+  });
+  if (!post || post.repostOfId) return { status: 404, error: 'post not found' };
+  if (post.authorId !== userId) {
+    return { status: 403, error: `you can only ${action} your own posts` };
+  }
+  if (apiPostsOnly && post.source === null) {
+    return { status: 403, error: `an API key can only ${action} posts created through the API` };
+  }
+  return null;
+}
+
+// Deletes a post with its likes, its reposts and their likes.
 async function deletePost(
   id: string,
   userId: string,
@@ -289,18 +320,8 @@ async function deletePost(
     // The lock holds off new likes, replies and reposts of this post until the
     // delete commits. A repost slipping in between would outlive the original
     // as an empty post, because repostOfId is ON DELETE SET NULL.
-    await tx.$queryRaw`SELECT "id" FROM "Post" WHERE "id" = ${id} FOR UPDATE`;
-    const post = await tx.post.findUnique({
-      where: { id },
-      select: { authorId: true, repostOfId: true, source: true },
-    });
-    if (!post || post.repostOfId) return { status: 404, error: 'post not found' };
-    if (post.authorId !== userId) {
-      return { status: 403, error: 'you can only delete your own posts' };
-    }
-    if (apiPostsOnly && post.source === null) {
-      return { status: 403, error: 'an API key can only delete posts created through the API' };
-    }
+    const refused = await lockOwnPost(tx, id, userId, { action: 'delete', apiPostsOnly });
+    if (refused) return refused;
 
     await tx.like.deleteMany({ where: { post: { OR: [{ id }, { repostOfId: id }] } } });
     await tx.post.deleteMany({ where: { repostOfId: id } });
@@ -320,6 +341,24 @@ postsRouter.delete('/posts/:id', requireApiKeyWhenPresented, asyncHandler((req: 
 postsRouter.delete('/posts/:id', requireAuth, asyncHandler((req: Request, res: Response) => (
   deletePost(req.params.id, req.userId!, res, { apiPostsOnly: false })
 )));
+
+// Changes the text only. For API keys alone: a session cookie does not count.
+postsRouter.patch('/posts/:id', requireApiKey, asyncHandler(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const userId = req.apiKeyUserId!;
+  if (!(await requireVerifiedEmail(userId, res))) return;
+  const text = parsePostText(req, res);
+  if (text === null) return;
+
+  const result = await prisma.$transaction(async (tx) => {
+    const refusal = await lockOwnPost(tx, id, userId, { action: 'edit', apiPostsOnly: true });
+    if (refusal) return { refusal };
+    return { post: await tx.post.update({ where: { id }, data: { text }, select: postSelect(userId) }) };
+  });
+
+  if (result.refusal) return res.status(result.refusal.status).json({ error: result.refusal.error });
+  return res.json(serializePost(result.post));
+}));
 
 postsRouter.post('/posts/:id/reply', requireAuth, asyncHandler(async (req: Request, res: Response) => {
   if (!(await assertPostingAllowed(req.userId!, res))) return;

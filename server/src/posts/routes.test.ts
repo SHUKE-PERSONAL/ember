@@ -197,16 +197,6 @@ describe('anonymous browsing', () => {
 });
 
 describe('timeline scope', () => {
-  async function signUp(handle: string) {
-    const agent = request.agent(app);
-    const registration = await registerAndVerify(agent, {
-      handle,
-      email: `${handle}@example.com`,
-      password: 'correct-horse',
-    });
-    return { agent, id: registration.body.id as string };
-  }
-
   // Newest first: c and a by a stranger, b by the reader.
   async function seed() {
     const reader = await signUp('scope-reader');
@@ -908,30 +898,47 @@ describe('mentions, topics, and search', () => {
   });
 });
 
-describe('DELETE /api/posts/:id', () => {
-  type Agent = ReturnType<typeof request.agent>;
+type Agent = ReturnType<typeof request.agent>;
 
-  async function signUp(handle: string) {
-    const agent = request.agent(app);
-    const registration = await registerAndVerify(agent, {
-      handle,
-      email: `${handle}@example.com`,
-      password: 'correct-horse',
-    });
-    return { agent, id: registration.body.id as string };
-  }
-
-  async function createPost(agent: Agent, text: string) {
-    const created = await agent.post('/api/posts').send({ text });
-    expect(created.status).toBe(201);
-    return created.body.id as string;
-  }
-
-  const snapshot = async () => ({
-    posts: await prisma.post.findMany({ orderBy: { id: 'asc' } }),
-    likes: await prisma.like.findMany({ orderBy: [{ postId: 'asc' }, { userId: 'asc' }] }),
+async function signUp(handle: string) {
+  const agent = request.agent(app);
+  const registration = await registerAndVerify(agent, {
+    handle,
+    email: `${handle}@example.com`,
+    password: 'correct-horse',
   });
+  return { agent, id: registration.body.id as string };
+}
 
+async function createPost(agent: Agent, text: string) {
+  const created = await agent.post('/api/posts').send({ text });
+  expect(created.status).toBe(201);
+  return created.body.id as string;
+}
+
+const snapshot = async () => ({
+  posts: await prisma.post.findMany({ orderBy: { id: 'asc' } }),
+  likes: await prisma.like.findMany({ orderBy: [{ postId: 'asc' }, { userId: 'asc' }] }),
+});
+
+async function createKey(agent: Agent, name = 'sync') {
+  const created = await agent.post('/api/apikeys').send({ name });
+  expect(created.status).toBe(201);
+  return created.body as { id: string; key: string };
+}
+
+const postWithKey = (key: string, externalId = '1') => request(app)
+  .post('/api/posts')
+  .set('Authorization', `Bearer ${key}`)
+  .send({ text: 'synced note', source: 'happynotes', externalId });
+
+async function createPostWithKey(key: string, externalId?: string) {
+  const created = await postWithKey(key, externalId);
+  expect(created.status).toBe(201);
+  return created.body.id as string;
+}
+
+describe('DELETE /api/posts/:id', () => {
   it('rejects everyone but the author, and unknown or repost ids, without changing data', async () => {
     const author = await signUp('delete-author');
     const other = await signUp('delete-other');
@@ -1070,23 +1077,6 @@ describe('DELETE /api/posts/:id', () => {
   });
 
   describe('with an API key', () => {
-    async function createKey(agent: Agent, name = 'sync') {
-      const created = await agent.post('/api/apikeys').send({ name });
-      expect(created.status).toBe(201);
-      return created.body as { id: string; key: string };
-    }
-
-    const postWithKey = (key: string, externalId = '1') => request(app)
-      .post('/api/posts')
-      .set('Authorization', `Bearer ${key}`)
-      .send({ text: 'synced note', source: 'happynotes', externalId });
-
-    async function createPostWithKey(key: string, externalId?: string) {
-      const created = await postWithKey(key, externalId);
-      expect(created.status).toBe(201);
-      return created.body.id as string;
-    }
-
     const deleteWithKey = (key: string, id: string) => request(app)
       .delete(`/api/posts/${id}`)
       .set('Authorization', `Bearer ${key}`);
@@ -1180,5 +1170,161 @@ describe('DELETE /api/posts/:id', () => {
       // The cookie alone would have been enough.
       expect((await author.agent.delete(`/api/posts/${postId}`)).status).toBe(204);
     });
+  });
+});
+
+describe('PATCH /api/posts/:id', () => {
+  const editWithKey = (key: string, id: string, body: object = { text: 'corrected note' }) => request(app)
+    .patch(`/api/posts/${id}`)
+    .set('Authorization', `Bearer ${key}`)
+    .send(body);
+
+  it('changes only the text and returns the post in the create shape', async () => {
+    const author = await signUp('edit-author');
+    const other = await signUp('edit-other');
+    const first = await createKey(author.agent, 'first');
+    const second = await createKey(author.agent, 'second');
+    const created = await postWithKey(first.key);
+    expect(created.status).toBe(201);
+    const postId = created.body.id as string;
+    await createPostWithKey(first.key, '2');
+    expect((await other.agent.post(`/api/posts/${postId}/like`)).status).toBe(200);
+    expect((await other.agent.post(`/api/posts/${postId}/reply`).send({ text: 'my answer' })).status).toBe(201);
+    const repost = await other.agent.post(`/api/posts/${postId}/repost`);
+    expect(repost.status).toBe(201);
+    const before = await snapshot();
+
+    const edited = await editWithKey(first.key, postId, {
+      text: 'corrected note',
+      source: 'elsewhere',
+      externalId: '99',
+      createdAt: '2020-01-01T00:00:00.000Z',
+    });
+    expect(edited.status).toBe(200);
+    expect(edited.body).toEqual({ ...created.body, text: 'corrected note', likeCount: 1 });
+    const withText = (text: string) => ({
+      ...before,
+      posts: before.posts.map((post) => (post.id === postId ? { ...post, text } : post)),
+    });
+    expect(await snapshot()).toEqual(withText('corrected note'));
+
+    const timeline = await request(app).get('/api/timeline');
+    expect(timeline.body.posts.find((post: { id: string }) => post.id === repost.body.post.id))
+      .toMatchObject({ repostOf: { id: postId, text: 'corrected note' } });
+
+    // Any key of the owner will do.
+    expect((await editWithKey(second.key, postId, { text: 'again' })).status).toBe(200);
+    expect(await snapshot()).toEqual(withText('again'));
+  });
+
+  it('refuses hand-written and foreign posts, and unknown or repost ids, without changing data', async () => {
+    const author = await signUp('edit-author');
+    const other = await signUp('edit-other');
+    const { key } = await createKey(author.agent);
+    const otherKey = await createKey(other.agent);
+    const handWrittenId = await createPost(author.agent, 'written by hand');
+    const syncedId = await createPostWithKey(key);
+    const foreignId = await createPostWithKey(otherKey.key);
+    const repost = await author.agent.post(`/api/posts/${syncedId}/repost`);
+    expect(repost.status).toBe(201);
+    const before = await snapshot();
+
+    const handWritten = await editWithKey(key, handWrittenId);
+    expect(handWritten.status).toBe(403);
+    expect(handWritten.body).toEqual({ error: 'an API key can only edit posts created through the API' });
+    const foreign = await editWithKey(key, foreignId);
+    expect(foreign.status).toBe(403);
+    expect(foreign.body).toEqual({ error: 'you can only edit your own posts' });
+    for (const id of ['no-such-post', repost.body.post.id]) {
+      const res = await editWithKey(key, id);
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: 'post not found' });
+    }
+
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('rejects a missing, invalid, expired or revoked key even with the owner\'s session', async () => {
+    const author = await signUp('edit-author');
+    const expired = await createKey(author.agent, 'expired');
+    const revoked = await createKey(author.agent, 'revoked');
+    const postId = await createPostWithKey(expired.key);
+    await prisma.apiKey.update({
+      where: { id: expired.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    expect((await author.agent.delete(`/api/apikeys/${revoked.id}`)).status).toBe(204);
+    const before = await snapshot();
+
+    for (const key of [null, 'not-a-real-key', expired.key, revoked.key]) {
+      const edit = author.agent.patch(`/api/posts/${postId}`);
+      if (key) edit.set('Authorization', `Bearer ${key}`);
+      const res = await edit.send({ text: 'corrected note' });
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ error: 'invalid API key' });
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('refuses the text that create refuses, with the same answer', async () => {
+    const author = await signUp('edit-author');
+    const { key } = await createKey(author.agent);
+    const postId = await createPostWithKey(key);
+    const before = await snapshot();
+
+    const refused: [object, number][] = [
+      [{}, 400],
+      [{ text: ' \n ' }, 400],
+      [{ text: 42 }, 400],
+      [{ text: 'nul \0' }, 400],
+      [{ text: 'half \ud83d' }, 400],
+      [{ text: 'a'.repeat(1025) }, 422],
+    ];
+    for (const [body, status] of refused) {
+      const create = await request(app)
+        .post('/api/posts')
+        .set('Authorization', `Bearer ${key}`)
+        .send({ source: 'happynotes', externalId: '2', ...body });
+      const edit = await editWithKey(key, postId, body);
+      expect(edit.status).toBe(status);
+      expect({ status: edit.status, body: edit.body }).toEqual({ status: create.status, body: create.body });
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('requires email activation', async () => {
+    const author = await signUp('edit-author');
+    const { key } = await createKey(author.agent);
+    const postId = await createPostWithKey(key);
+    await prisma.user.update({ where: { id: author.id }, data: { emailVerifiedAt: null } });
+    const before = await snapshot();
+
+    const res = await editWithKey(key, postId);
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: 'email not verified' });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('works during the posting cooldown and does not start one', async () => {
+    const previousCooldown = process.env.POST_COOLDOWN_SECONDS;
+    const author = await signUp('edit-author');
+    const { key } = await createKey(author.agent);
+    const postId = await createPostWithKey(key);
+
+    try {
+      process.env.POST_COOLDOWN_SECONDS = '3600';
+      expect((await postWithKey(key, '2')).body.error).toBe('posting cooldown');
+      expect((await editWithKey(key, postId)).status).toBe(200);
+
+      await prisma.user.update({
+        where: { id: author.id },
+        data: { emailVerifiedAt: new Date(Date.now() - 2 * 3600 * 1000) },
+      });
+      expect((await editWithKey(key, postId)).status).toBe(200);
+      expect((await postWithKey(key, '2')).status).toBe(201);
+    } finally {
+      if (previousCooldown === undefined) delete process.env.POST_COOLDOWN_SECONDS;
+      else process.env.POST_COOLDOWN_SECONDS = previousCooldown;
+    }
   });
 });
